@@ -1,4 +1,4 @@
-// 小小桌宠 · 主窗口：字段、构造、Tick 主循环、鼠标输入、尺寸锚点
+﻿// 小小桌宠 · 主窗口：字段、构造、Tick 主循环、鼠标输入、尺寸锚点
 // 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
@@ -183,8 +183,8 @@ namespace XiaoxiaoZhuochong
         private DateTime pinchCooldown = DateTime.MinValue;
 
         // 数值
-        private double mood = 78.0;
-        private double hunger = 22.0;
+// 饥饿度不逐帧累加：只记住上次喂饭时间，需要用的时候按时间差算（见 HungerNow）
+private double hungerBase = 22.0;
         private DateTime lastFeed = DateTime.Now;
         private DateTime lastTouch = DateTime.Now;
 
@@ -214,7 +214,6 @@ namespace XiaoxiaoZhuochong
         private bool gotPinch;
         private Point dragStartCursor;
         private Point dragStartWindow;
-        private Point dragStartLocal;
         private double dragTravel;
         private double sootheSeconds;
         private DateTime petHeartAt = DateTime.MinValue;
@@ -236,7 +235,6 @@ namespace XiaoxiaoZhuochong
         private double bubbleTarget;
         private DateTime bubbleHideAt = DateTime.MinValue;
         private DateTime lastLineAt = DateTime.MinValue;
-        private DateTime studyBubbleAt = DateTime.MinValue;
 
         // 闲聊
         private DateTime nextChatter = DateTime.MinValue;
@@ -458,7 +456,6 @@ namespace XiaoxiaoZhuochong
             dragZone = ZoneAt(nx, ny);
             dragStartCursor = CursorDip();
             dragStartWindow = new Point(Left, Top);
-            dragStartLocal = p;
             dragTravel = 0;
             gotPet = false;
             gotPinch = false;
@@ -509,20 +506,11 @@ namespace XiaoxiaoZhuochong
                 {
                     return;
                 }
-                if (cfg.EnablePet && !gotPet && dragTravel > 9 && state != St.FeedBase && state != St.FeedReady && state != St.Chew)
+                if (cfg.EnablePet && !gotPet && dragTravel > 9)
                 {
-                    gotPet = true;
-                    AddAffection(5.0);          // 摸一次头 +5
-                    SpawnCloudRing(12, 0.8);     // 被摸时身边浮起一圈云泡
-                    if (studyWaitingPet)
-                    {
-                        studyWaitingPet = false;
-                        StartStudy(cfg.StudyMinutes);
-                        return;
-                    }
-                    SetState(St.Pet, 0);
-                    mood = Math.Min(100.0, mood + 2);
-                    if (rnd.Next(3) == 0) Say(Lines.Pick(rnd, Lines.Pet), 3.5);
+                    // 摸头的整套业务（好感、云泡、看书恢复、状态、随机撒娇）统一在 PetOnce 里，
+                    // 菜单「摸摸头」走的是同一个函数，不会两边规则慢慢走偏。
+                    gotPet = PetOnce(false);
                 }
                 if (gotPet && now >= petHeartAt)
                 {
@@ -570,7 +558,6 @@ namespace XiaoxiaoZhuochong
                 if (gotPet)
                 {
                     if (state == St.Pet) SetState(St.Idle, 0);
-                    mood = Math.Min(100.0, mood + 3);
                 }
                 else if (dragTravel < 8 && (now - pressAt).TotalSeconds < 0.55)
                 {

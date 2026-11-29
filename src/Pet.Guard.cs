@@ -139,6 +139,7 @@ namespace XiaoxiaoZhuochong
             catch { }
             Log("metrics mem=" + mem + "MB tickAvg=" + (tickCostMsEma < 0 ? 0 : tickCostMsEma).ToString("0.00")
                 + "ms tickMax=" + tickCostMsMax.ToString("0.00") + "ms particlesPeak=" + particlesPeak
+                + " hunger=" + HungerNow().ToString("0.0")
                 + " errors=" + errorTotal + " degraded=" + degraded);
         }
 

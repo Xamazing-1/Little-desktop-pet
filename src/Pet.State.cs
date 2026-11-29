@@ -1,4 +1,4 @@
-// 小小桌宠 · 状态机与数值：动作入口、超时、喂饭/看书/捏脸/抱摸、好感度分档
+﻿// 小小桌宠 · 状态机与数值：动作入口、超时、喂饭/看书/捏脸/抱摸、好感度分档
 // 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
@@ -33,7 +33,6 @@ namespace XiaoxiaoZhuochong
                 return;
             }
             Say(Lines.Pick(rnd, Lines.Poke), 2.8);
-            mood = Math.Min(100.0, mood + 0.6);
             AddAffection(0.8);
             Hop();
             SpawnMark("♪", 1);
@@ -86,7 +85,6 @@ namespace XiaoxiaoZhuochong
                         SetState(St.Crying, 0);
                         Say(Lines.Pick(rnd, Lines.Cry), 6.0);
                         SpawnMark("！", 2);
-                        mood = Math.Max(8.0, mood - 20);
                     }
                     else
                     {
@@ -110,7 +108,6 @@ namespace XiaoxiaoZhuochong
                     break;
                 case St.Hug:
                     SetState(St.Idle, 0);
-                    mood = Math.Min(100.0, mood + 6);
                     Say(Lines.Pick(rnd, Lines.HugDone), 4.0);
                     SpawnHeart(4);
                     break;
@@ -137,7 +134,6 @@ namespace XiaoxiaoZhuochong
             pinchCount++;
             lastPinch = now;
             Log("DoPinch left=" + left + " count=" + pinchCount);
-            mood = Math.Max(0.0, mood - 7);
             AddAffection(-4.0);
             SetState(left ? St.PinchL : St.PinchR, 0.55);
             SpawnMark("✕", 1);
@@ -158,13 +154,32 @@ namespace XiaoxiaoZhuochong
             }
             pinchCount = 0;
             SetState(St.Hug, 6.5);
-            mood = Math.Min(100.0, mood + 15);
             AddAffection(10.0);            // 抱一抱 +10
             lastTouch = now;
             Say("抱抱——", 2.0);
             SpawnHeart(6);
             SpawnCloudRing(13, 0.95);
             SetImage("hugging");
+        }
+
+        // 摸头这一整套业务只在这里实现一次：鼠标摸头（Pet.cs OnCharMove）和菜单「摸摸头」（Pet.Ui.cs）都调它。
+        // 返回 false 表示这次没摸成（正在吃饭 / 正在哭）。
+        private bool PetOnce(bool fromMenu)
+        {
+            if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return false;
+            if (state == St.Crying) return false;               // 哭的时候得先抱一抱
+            AddAffection(5.0);                                  // 摸一次头 +5
+            SpawnCloudRing(12, 0.8);                            // 被摸时身边浮起一圈云泡
+            if (studyWaitingPet)
+            {
+                studyWaitingPet = false;
+                StartStudy(cfg.StudyMinutes);                   // 看书暂停后摸头 = 她接着看
+                return true;
+            }
+            SetState(St.Pet, fromMenu ? 2.6 : 0);
+            if (fromMenu) SpawnHeart(4);
+            if (fromMenu || rnd.Next(3) == 0) Say(Lines.Pick(rnd, Lines.Pet), fromMenu ? 3.6 : 3.5);
+            return true;
         }
 
         private void Feed()
@@ -175,16 +190,15 @@ namespace XiaoxiaoZhuochong
                 Say(Lines.Pick(rnd, Lines.NoFeed), 3.5);
                 return;
             }
-            if (state == St.Study)
-            {
-                studyPaused = true;
-            }
+            // 顺序很关键：先判断"她到底吃不吃"，确认要吃才允许暂停看书计时。
+            // 以前是先暂停再判断，好感度低时在看书期间点喂饭，会把计时永久冻住。
             if (AffTier() == 0)
             {
                 Say("不吃。拿走。", 3.0);
                 SpawnMark("✕", 2);
                 return;
             }
+            if (state == St.Study) studyPaused = true;
             pinchCount = 0;
             SetState(St.FeedBase, 1.5);
             SetImage("feeding_base");
@@ -193,9 +207,8 @@ namespace XiaoxiaoZhuochong
 
         private void FinishFeed()
         {
-            hunger = Math.Max(0.0, hunger - 45);
+            hungerBase = Math.Max(0.0, HungerNow() - HungerPerMeal);   // 一顿饭抵掉 45 点，重新起算
             lastFeed = now;
-            mood = Math.Min(100.0, mood + 7);
             AddAffection(5.0);            // 喂一顿 +5
             lastTouch = now;
             Say(Lines.Pick(rnd, Lines.FeedDone), 4.0);
@@ -219,10 +232,12 @@ namespace XiaoxiaoZhuochong
                 Say("不看书。今天不看书。", 3.0);
                 return;
             }
-            cfg.StudyMinutes = Math.Max(1, Math.Min(120, minutes));
+            // 以前存进配置的是夹取后的值，算总时长却用原始 minutes，两边可能对不上（传 0 会当场结束）
+            int m = Math.Max(1, Math.Min(120, minutes));
+            cfg.StudyMinutes = m;
             SaveCfg();
             lastTouch = now;
-            studyTotal = minutes * 60.0;
+            studyTotal = m * 60.0;
             studyLeft = studyTotal;
             studyWaitingPet = false;
             studyPaused = false;
@@ -246,7 +261,6 @@ namespace XiaoxiaoZhuochong
         {
             studyWaitingPet = true;
             SetState(St.Idle, 0);
-            mood = Math.Min(100.0, mood + 4);
             AddAffection(studyTotal / 300.0);    // 每陪看书 5 分钟 +1
             lastTouch = now;
             Say(Lines.Pick(rnd, Lines.StudyDone), 5.5);
@@ -282,18 +296,26 @@ namespace XiaoxiaoZhuochong
             return true;
         }
 
+        // 以前每帧都在累加饥饿、衰减情绪，其实这两件事都不是每帧需要的：
+        //   hunger 改成按时间戳求值（HungerNow，只在挑台词这种真要用的地方算）；
+        //   mood 全仓只写不读，是彻底的死状态，已删除。
+        // 于是这里只剩"手贱计数"的衰减，一次比较。
         private void UpdateStats()
         {
-            if (now - lastFeed > TimeSpan.FromSeconds(95))
-            {
-                hunger = Math.Min(100.0, hunger + dt * 0.55);
-                if (now - lastFeed > TimeSpan.FromSeconds(95)) lastFeed = now;
-            }
-            if (now - lastTouch > TimeSpan.FromSeconds(240))
-            {
-                mood = Math.Max(10.0, mood - dt * 0.06);
-            }
             if (now - lastPinch > TimeSpan.FromSeconds(26)) pinchCount = 0;
+        }
+
+        // 饥饿模型参数：想调"多久开始喊饿"只改这三个数
+        private const double HungerGraceSeconds = 95.0;   // 刚吃完的宽限期内不涨
+        private const double HungerPerSecond = 0.55;      // 宽限期过后每秒涨多少（100 封顶）
+        private const double HungerPerMeal = 45.0;        // 一顿饭抵掉多少
+
+        /// <summary>当前饥饿度（0~100）。不逐帧累加：按"离上次喂饭过了多久"直接算。</summary>
+        private double HungerNow()
+        {
+            double seconds = (now - lastFeed).TotalSeconds - HungerGraceSeconds;
+            if (seconds <= 0) return hungerBase;
+            return Math.Min(100.0, hungerBase + seconds * HungerPerSecond);
         }
 
         private void UpdateProgress()
@@ -322,11 +344,6 @@ namespace XiaoxiaoZhuochong
                     chewLeft--;
                     if (chewLeft <= 0) FinishFeed();
                 }
-            }
-
-            if (state == St.Pet && dragging)
-            {
-                mood = Math.Min(100.0, mood + dt * 1.5);
             }
 
             if (dragging && dragZone == Zone.Head && state == St.Crying)

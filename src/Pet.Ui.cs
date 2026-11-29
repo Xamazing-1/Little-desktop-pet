@@ -1,4 +1,4 @@
-// 小小桌宠 · 界面与菜单：BuildUi、托盘、右键菜单、缩放、Clamp
+﻿// 小小桌宠 · 界面与菜单：BuildUi、托盘、右键菜单、缩放、Clamp
 // 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
@@ -462,7 +462,6 @@ namespace XiaoxiaoZhuochong
 
         private void PetFromMenu()
         {
-            if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return;
             if (state == St.Crying)
             {
                 SetState(St.AskHug, 0);
@@ -470,16 +469,7 @@ namespace XiaoxiaoZhuochong
                 Say(Lines.Pick(rnd, Lines.AskHug), 8.0);
                 return;
             }
-            if (studyWaitingPet)
-            {
-                studyWaitingPet = false;
-                StartStudy(cfg.StudyMinutes);
-                return;
-            }
-            SetState(St.Pet, 2.6);
-            mood = Math.Min(100.0, mood + 8);
-            Say(Lines.Pick(rnd, Lines.Pet), 3.6);
-            SpawnHeart(4);
+            PetOnce(true);   // 和鼠标摸头共用同一套业务规则
         }
 
         private void ShowMenuAtCursor()

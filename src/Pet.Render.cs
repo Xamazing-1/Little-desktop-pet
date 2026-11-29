@@ -1,4 +1,4 @@
-// 小小桌宠 · 画面与素材：帧选择、解码加载、图片框、影子
+﻿// 小小桌宠 · 画面与素材：帧选择、解码加载、图片框、影子
 // 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
@@ -25,14 +25,36 @@ namespace XiaoxiaoZhuochong
 {
     internal sealed partial class PetWindow
     {
-        // 单程总时长：原来每帧都用循环把 11 个数加一遍，现在启动时算一次
+        // 小狐狸单程总时长：启动时算一次
         private static readonly long ToyTotalMs = SumToy();
+        // 累计时间轴：ToyCum[i] = 第 i 帧的起始毫秒。找帧从"每帧线性累加 11 段"变成二分查表。
+        private static readonly long[] ToyCum = CumToy();
 
         private static long SumToy()
         {
             long s = 0;
             for (int i = 0; i < ToyStepMs.Length; i++) s += ToyStepMs[i];
             return s;
+        }
+
+        private static long[] CumToy()
+        {
+            long[] c = new long[ToyStepMs.Length];
+            long acc = 0;
+            for (int i = 0; i < ToyStepMs.Length; i++) { c[i] = acc; acc += ToyStepMs[i]; }
+            return c;
+        }
+
+        /// <summary>pt 落在哪一帧：累计表上二分，最多 4 次比较（原来每帧最多 11 次加法 + 分支）。</summary>
+        private static int ToyIndexAt(long pt)
+        {
+            int lo = 0, hi = ToyStepMs.Length - 1;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) >> 1;
+                if (ToyCum[mid] <= pt) lo = mid; else hi = mid - 1;
+            }
+            return lo;
         }
 
         // 帧解码宽度：源图 896×1485，但屏幕上最大也就 1.6 倍缩放后再乘 DPI 那么宽
@@ -236,14 +258,7 @@ namespace XiaoxiaoZhuochong
                         long per = ToyTotalMs;                     // 预计算，不再每帧求和
                         long pt = el2 % (per * 2);
                         if (pt >= per) pt = per * 2 - pt;   // 往返
-                        int idx2 = 0;
-                        long acc2 = 0;
-                        for (int i2 = 0; i2 < ToyStepMs.Length; i2++)
-                        {
-                            acc2 += ToyStepMs[i2];
-                            if (pt < acc2) { idx2 = i2; break; }
-                        }
-                        return ToyFrames[idx2];
+                        return ToyFrames[ToyIndexAt(pt)];
                     }
                 case St.Walk:
                     {

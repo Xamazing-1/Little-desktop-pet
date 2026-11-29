@@ -1,4 +1,4 @@
-// 小小桌宠 · 运动与位移：走路、抱狐狸、转身、变换、全屏让位、角落
+﻿// 小小桌宠 · 运动与位移：走路、抱狐狸、转身、变换、全屏让位、角落
 // 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
@@ -149,7 +149,6 @@ namespace XiaoxiaoZhuochong
         {
             if (state != St.Walk) return;
             if (dragging) { SetState(St.Idle, 0); return; }
-            if (state != St.Walk) return;
 
             // 0.2 身位/秒：慢悠悠地挪。这个速度正好和 27 帧×41.67ms 的步频对得上
             // （一圈 1.125 秒走 0.225 个身位，和素材里支撑脚的位移实测一致），脚底不会打滑

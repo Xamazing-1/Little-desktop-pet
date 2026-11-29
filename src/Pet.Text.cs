@@ -1,4 +1,4 @@
-// 小小桌宠 · 气泡与台词：说话、气泡淡入淡出、闲聊节流
+﻿// 小小桌宠 · 气泡与台词：说话、气泡淡入淡出、闲聊节流
 // 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
@@ -85,7 +85,6 @@ namespace XiaoxiaoZhuochong
                 bubbleText.Text = "陪你看书 " + (total / 60).ToString("00") + ":" + (total % 60).ToString("00");
                 bubbleTarget = 0.95;
                 bubbleHideAt = now.AddSeconds(2.0);
-                studyBubbleAt = now;
             }
         }
 
@@ -106,7 +105,7 @@ namespace XiaoxiaoZhuochong
                 if (rnd.Next(2) == 0) return;
                 pool = Lines.Study;
             }
-            else if (hunger > 68 && rnd.Next(3) > 0)
+            else if (HungerNow() > 68 && rnd.Next(3) > 0)
             {
                 pool = Lines.Hungry;
             }
@@ -123,7 +122,7 @@ namespace XiaoxiaoZhuochong
 
         private void SayIdleLine(bool force)
         {
-            string[] pool = hunger > 70 ? Lines.Hungry : Lines.Idle;
+            string[] pool = HungerNow() > 70 ? Lines.Hungry : Lines.Idle;
             Say(Lines.Pick(rnd, pool), 5.0);
         }
 
