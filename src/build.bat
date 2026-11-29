@@ -26,7 +26,19 @@ if not exist "%CSC%" (
  /r:"%WPF%\WindowsBase.dll" ^
  /r:"%WPF%\PresentationCore.dll" ^
  /r:"%WPF%\PresentationFramework.dll" ^
- "%ROOT%\src\Pet.cs"
+ "%ROOT%\src\Program.cs" ^
+ "%ROOT%\src\Enums.cs" ^
+ "%ROOT%\src\Settings.cs" ^
+ "%ROOT%\src\Lines.cs" ^
+ "%ROOT%\src\Desk.cs" ^
+ "%ROOT%\src\Pet.cs" ^
+ "%ROOT%\src\Pet.State.cs" ^
+ "%ROOT%\src\Pet.Motion.cs" ^
+ "%ROOT%\src\Pet.Render.cs" ^
+ "%ROOT%\src\Pet.Particles.cs" ^
+ "%ROOT%\src\Pet.Text.cs" ^
+ "%ROOT%\src\Pet.Ui.cs" ^
+ "%ROOT%\src\Pet.Storage.cs"
 
 if errorlevel 1 (
   echo.

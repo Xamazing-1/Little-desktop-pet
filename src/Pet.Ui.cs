@@ -1,0 +1,505 @@
+// 小小桌宠 · 界面与菜单：BuildUi、托盘、右键菜单、缩放、Clamp
+// 小小桌宠 · 桌面宠物主程序
+// 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
+// 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using WF = System.Windows.Forms;
+using SD = System.Drawing;
+
+namespace XiaoxiaoZhuochong
+{
+    internal sealed partial class PetWindow
+    {
+        private void BuildUi()
+        {
+            CuteFont = LoadCuteFont();
+            root = new Grid();
+            root.Background = null;
+            root.RowDefinitions.Add(new RowDefinition());
+            root.RowDefinitions[0].Height = new GridLength(BUBBLE_SPACE);
+            root.RowDefinitions.Add(new RowDefinition());
+            root.RowDefinitions[1].Height = new GridLength(1, GridUnitType.Star);
+
+            // ---- 气泡
+            bubbleHost = new Grid();
+            bubbleHost.VerticalAlignment = VerticalAlignment.Bottom;
+            bubbleHost.HorizontalAlignment = HorizontalAlignment.Center;
+            bubbleHost.Margin = new Thickness(8, 0, 8, 2);
+            Grid.SetRow(bubbleHost, 0);
+
+            StackPanel bubbleStack = new StackPanel();
+            bubbleStack.HorizontalAlignment = HorizontalAlignment.Center;
+
+            bubble = new Border();
+            bubble.CornerRadius = new CornerRadius(16);
+            bubble.Background = new SolidColorBrush(Color.FromArgb(246, 253, 250, 243));
+            bubble.BorderBrush = new SolidColorBrush(Color.FromArgb(200, 213, 196, 168));
+            bubble.BorderThickness = new Thickness(1);
+            bubble.Padding = new Thickness(14, 9, 14, 11);
+            bubble.MaxWidth = 320;
+            bubble.Opacity = 0;
+
+            StackPanel textStack = new StackPanel();
+            bubbleText = new TextBlock();
+            bubbleText.TextWrapping = TextWrapping.Wrap;
+            bubbleText.FontFamily = CuteFont;
+            bubbleText.FontSize = 15;
+            bubbleText.LineHeight = 23;
+            bubbleText.Foreground = new SolidColorBrush(Color.FromRgb(74, 64, 50));
+            bubbleText.TextAlignment = TextAlignment.Left;
+            textStack.Children.Add(bubbleText);
+
+            hugButton = new Border();
+            hugButton.CornerRadius = new CornerRadius(11);
+            hugButton.Background = new SolidColorBrush(Color.FromArgb(255, 250, 226, 232));
+            hugButton.BorderBrush = new SolidColorBrush(Color.FromArgb(255, 235, 176, 192));
+            hugButton.BorderThickness = new Thickness(1);
+            hugButton.Padding = new Thickness(12, 4, 12, 5);
+            hugButton.Margin = new Thickness(0, 7, 0, 0);
+            hugButton.HorizontalAlignment = HorizontalAlignment.Left;
+            hugButton.Cursor = Cursors.Hand;
+            hugButton.Visibility = Visibility.Collapsed;
+            TextBlock hugText = new TextBlock();
+            hugText.Text = "♡ 抱抱她";
+            hugText.FontFamily = CuteFont;
+            hugText.FontSize = 13;
+            hugText.Foreground = new SolidColorBrush(Color.FromRgb(176, 78, 100));
+            hugButton.Child = hugText;
+            hugButton.MouseLeftButtonUp += delegate { DoHug(); };
+            textStack.Children.Add(hugButton);
+
+            bubble.Child = textStack;
+            bubbleStack.Children.Add(bubble);
+
+            // 气泡小尖角
+            System.Windows.Shapes.Polygon tail = new System.Windows.Shapes.Polygon();
+            bubbleTail = tail;
+            PointCollection pts = new PointCollection();
+            pts.Add(new Point(0, 0));
+            pts.Add(new Point(15, 0));
+            pts.Add(new Point(7.5, 8));
+            tail.Points = pts;
+            tail.Fill = new SolidColorBrush(Color.FromArgb(246, 253, 250, 243));
+            tail.Width = 15;
+            tail.Height = 8;
+            tail.HorizontalAlignment = HorizontalAlignment.Center;
+            tail.Margin = new Thickness(0, -1, 0, 0);
+            bubbleStack.Children.Add(tail);
+
+            bubbleHost.Children.Add(bubbleStack);
+            root.Children.Add(bubbleHost);
+
+            // ---- 角色
+            charHost = new Grid();
+            charHost.Background = null;
+            Grid.SetRow(charHost, 1);
+
+            charWrap = new Grid();
+            charWrap.Background = null;
+
+            charImage = new Image();
+            charImage.Stretch = Stretch.Fill;
+            charImage.HorizontalAlignment = HorizontalAlignment.Center;
+            charImage.VerticalAlignment = VerticalAlignment.Bottom;
+            charImage.SnapsToDevicePixels = false;
+            RenderOptions.SetBitmapScalingMode(charImage, BitmapScalingMode.HighQuality);
+            charImage.Cursor = Cursors.Hand;
+            charWrap.Children.Add(charImage);
+
+            scaleT = new ScaleTransform(1, 1);
+            rotateT = new RotateTransform(0);
+            translateT = new TranslateTransform(0, 0);
+            TransformGroup tg = new TransformGroup();
+            tg.Children.Add(scaleT);
+            tg.Children.Add(rotateT);
+            tg.Children.Add(translateT);
+            charWrap.RenderTransform = tg;
+            charWrap.RenderTransformOrigin = new Point(0.5, 0.94);
+
+            charImage.MouseLeftButtonDown += OnCharDown;
+            charImage.MouseMove += OnCharMove;
+            charImage.MouseLeftButtonUp += OnCharUp;
+
+            // 脚底影子：一律垫在角色下面，柔边椭圆，随缩放一起变
+            shadowOval = new System.Windows.Shapes.Ellipse();
+            shadowOval.HorizontalAlignment = HorizontalAlignment.Center;
+            shadowOval.VerticalAlignment = VerticalAlignment.Bottom;
+            shadowOval.IsHitTestVisible = false;
+            RadialGradientBrush shg = new RadialGradientBrush();
+            shg.Center = new Point(0.5, 0.62);
+            shg.GradientOrigin = new Point(0.5, 0.62);
+            shg.RadiusX = 0.5;
+            shg.RadiusY = 0.5;
+            shg.GradientStops.Add(new GradientStop(Color.FromArgb(130, 116, 112, 110), 0.0));
+            shg.GradientStops.Add(new GradientStop(Color.FromArgb(78, 116, 112, 110), 0.45));
+            shg.GradientStops.Add(new GradientStop(Color.FromArgb(28, 116, 112, 110), 0.78));
+            shg.GradientStops.Add(new GradientStop(Color.FromArgb(0, 116, 112, 110), 1.0));
+            shadowOval.Fill = shg;
+            RenderOptions.SetBitmapScalingMode(shadowOval, BitmapScalingMode.HighQuality);
+            charHost.Children.Add(shadowOval);
+
+            charHost.Children.Add(charWrap);
+
+            fx = new Canvas();
+            fx.IsHitTestVisible = false;
+            charHost.Children.Add(fx);
+
+            root.Children.Add(charHost);
+            Content = root;
+
+            // ---- 好感度条（浮在她头顶上方；说话时让位给气泡）
+            affBar = new Canvas();
+            affBar.Width = AFF_BAR_W;
+            affBar.Height = 30;
+            affBar.HorizontalAlignment = HorizontalAlignment.Center;
+            affBar.VerticalAlignment = VerticalAlignment.Bottom;
+            affBar.Margin = new Thickness(0, 0, 0, 4);
+            affBar.IsHitTestVisible = false;
+            affBar.Opacity = 0.0;
+            Grid.SetRow(affBar, 0);
+
+            affTrack = new Border();
+            affTrack.Width = AFF_BAR_W - 10;
+            affTrack.Height = 11;
+            affTrack.CornerRadius = new CornerRadius(5.5);
+            affTrack.Background = new SolidColorBrush(Color.FromArgb(205, 255, 255, 255));
+            affTrack.BorderBrush = new SolidColorBrush(Color.FromArgb(130, 255, 226, 234));
+            affTrack.BorderThickness = new Thickness(1);
+            Canvas.SetLeft(affTrack, 5);
+            Canvas.SetTop(affTrack, 4);
+            affBar.Children.Add(affTrack);
+
+            affFill = new Border();
+            affFill.Height = 9;
+            affFill.CornerRadius = new CornerRadius(4.5);
+            affFill.Background = new LinearGradientBrush(
+                Color.FromRgb(245, 167, 184), Color.FromRgb(238, 123, 150), 0);
+            Canvas.SetLeft(affFill, 6);
+            Canvas.SetTop(affFill, 5);
+            affBar.Children.Add(affFill);
+
+            affKnob = new Grid();
+            affKnob.Width = 15;
+            affKnob.Height = 15;
+            System.Windows.Shapes.Ellipse knobBg = new System.Windows.Shapes.Ellipse();
+            knobBg.Fill = new SolidColorBrush(Color.FromArgb(250, 255, 255, 255));
+            knobBg.Stroke = new SolidColorBrush(Color.FromRgb(238, 108, 138));
+            knobBg.StrokeThickness = 1.2;
+            affKnob.Children.Add(knobBg);
+
+            affHeart = new TextBlock();
+            affHeart.Text = "♥";
+            affHeart.FontFamily = new FontFamily("Segoe UI Symbol, Microsoft YaHei UI");
+            affHeart.FontSize = 9.5;
+            affHeart.Foreground = new SolidColorBrush(Color.FromRgb(238, 108, 138));
+            affHeart.HorizontalAlignment = HorizontalAlignment.Center;
+            affHeart.VerticalAlignment = VerticalAlignment.Center;
+            affHeart.Margin = new Thickness(0, -1, 0, 0);
+            affKnob.Children.Add(affHeart);
+            affKnob.IsHitTestVisible = false;
+            affBar.Children.Add(affKnob);
+
+            affLabel = new TextBlock();
+            affLabel.Width = AFF_BAR_W;
+            affLabel.TextAlignment = TextAlignment.Center;
+            affLabel.FontFamily = new FontFamily("Microsoft YaHei UI, Microsoft YaHei");
+            affLabel.FontSize = 9.5;
+            affLabel.Foreground = new SolidColorBrush(Color.FromRgb(158, 106, 120));
+            Canvas.SetLeft(affLabel, 0);
+            Canvas.SetTop(affLabel, 16);
+            affBar.Children.Add(affLabel);
+
+            root.Children.Add(affBar);
+
+            // ---- 看书时间条（同一套圆角样式，叠在好感度条上方）
+            studyBar = new Canvas();
+            studyBar.Width = AFF_BAR_W;
+            studyBar.Height = 30;
+            studyBar.HorizontalAlignment = HorizontalAlignment.Center;
+            studyBar.VerticalAlignment = VerticalAlignment.Bottom;
+            studyBar.Margin = new Thickness(0, 0, 0, 34);
+            studyBar.IsHitTestVisible = false;
+            studyBar.Opacity = 0.0;
+            Grid.SetRow(studyBar, 0);
+
+            studyTrack = new Border();
+            studyTrack.Width = AFF_BAR_W - 10;
+            studyTrack.Height = 11;
+            studyTrack.CornerRadius = new CornerRadius(5.5);
+            studyTrack.Background = new SolidColorBrush(Color.FromArgb(205, 255, 255, 255));
+            studyTrack.BorderBrush = new SolidColorBrush(Color.FromArgb(130, 246, 214, 170));
+            studyTrack.BorderThickness = new Thickness(1);
+            Canvas.SetLeft(studyTrack, 5);
+            Canvas.SetTop(studyTrack, 4);
+            studyBar.Children.Add(studyTrack);
+
+            studyFill = new Border();
+            studyFill.Height = 9;
+            studyFill.CornerRadius = new CornerRadius(4.5);
+            studyFill.Background = StudyFillRun;
+            Canvas.SetLeft(studyFill, 6);
+            Canvas.SetTop(studyFill, 5);
+            studyBar.Children.Add(studyFill);
+
+            studyIcon = new TextBlock();
+            studyIcon.Text = "✎";
+            studyIcon.FontFamily = new FontFamily("Segoe UI Symbol, Microsoft YaHei UI");
+            studyIcon.FontSize = 11;
+            studyIcon.Foreground = new SolidColorBrush(Color.FromRgb(198, 138, 62));
+            studyBar.Children.Add(studyIcon);
+
+            studyLabel = new TextBlock();
+            studyLabel.Width = AFF_BAR_W;
+            studyLabel.TextAlignment = TextAlignment.Center;
+            studyLabel.FontFamily = new FontFamily("Microsoft YaHei UI, Microsoft YaHei");
+            studyLabel.FontSize = 9.5;
+            studyLabel.Foreground = new SolidColorBrush(Color.FromRgb(150, 112, 66));
+            Canvas.SetLeft(studyLabel, 0);
+            Canvas.SetTop(studyLabel, 16);
+            studyBar.Children.Add(studyLabel);
+
+            root.Children.Add(studyBar);
+
+            SetImage("idle");
+        }
+
+        // -------------------------------------------------------- 尺寸与位置
+
+        private void ApplyScale(double scale, bool keepAnchor)
+        {
+            double s = Math.Max(0.7, Math.Min(1.6, scale));
+            double prevW = Width;
+            double prevH = Height;
+            cfg.Scale = s;
+            charSize = BASE_HEIGHT * s;
+            charW = charSize * frameAspect;
+            double w = Math.Max(charW + 24.0, 300.0);
+            double h = charSize + BUBBLE_SPACE;
+
+            if (keepAnchor && !double.IsNaN(Left) && prevW > 0)
+            {
+                Left += (prevW - w) * 0.5;
+                Top += (prevH - h);
+            }
+
+            Width = w;
+            Height = h;
+            ApplyImageBox();
+            shadowOval.Width = Math.Max(50.0, charW * 0.72);
+            shadowOval.Height = Math.Max(9.0, charSize * 0.048);
+            bubble.MaxWidth = w - 26;
+            bubbleHost.Width = w;
+            ClampToScreen();
+        }
+
+        private void ClampToScreen()
+        {
+            Rect wa = SystemParameters.WorkArea;
+            if (double.IsNaN(Left) || double.IsNaN(Top)) return;
+            double maxLeft = wa.Right - charW * 0.55;
+            double minLeft = wa.Left - charW * 0.45;
+            double maxTop = wa.Bottom - charSize * 0.85 - 4;
+            double minTop = wa.Top - BUBBLE_SPACE * 0.6;
+            if (Left > maxLeft) Left = maxLeft;
+            if (Left < minLeft) Left = minLeft;
+            if (Top > maxTop) Top = maxTop;
+            if (Top < minTop) Top = minTop;
+        }
+
+        private void BuildTray()
+        {
+            notify = new WF.NotifyIcon();
+            try
+            {
+                notify.Icon = new SD.Icon(IconPath);
+            }
+            catch
+            {
+                notify.Icon = SD.SystemIcons.Application;
+            }
+            notify.Text = "小小桌宠 · 图鲸鲸";
+            notify.Visible = true;
+            notify.DoubleClick += delegate { ShowFromTray(); };
+
+            menu = BuildMenu();
+            notify.ContextMenuStrip = menu;
+        }
+
+        // 菜单项构造的两行样板收成两个小工具方法，BuildMenu 里就能一眼看出菜单结构
+        private static WF.ToolStripItem Mi(string text, EventHandler onClick)
+        {
+            return new WF.ToolStripMenuItem(text, null, onClick);
+        }
+
+        private static WF.ToolStripItem Sep()
+        {
+            return new WF.ToolStripSeparator();
+        }
+
+        private WF.ContextMenuStrip BuildMenu()
+        {
+            WF.ContextMenuStrip m = new WF.ContextMenuStrip();
+            m.ShowImageMargin = false;
+
+            // 所有"让她做点什么"的项都收进「动作」，主菜单只留开关和工具类
+            WF.ToolStripMenuItem study = new WF.ToolStripMenuItem("陪她看书");
+            int[] minutes = new int[] { 5, 10, 20, 30, 60 };
+            foreach (int mm in minutes)
+            {
+                int value = mm;
+                study.DropDownItems.Add(Mi(value + " 分钟", delegate { StartStudy(value); }));
+            }
+            studyByCfgItem = new WF.ToolStripMenuItem("按设置时长（" + cfg.StudyMinutes + " 分钟）", null,
+                delegate { StartStudy(cfg.StudyMinutes); });
+            study.DropDownItems.Add(Sep());
+            study.DropDownItems.Add(studyByCfgItem);
+
+            WF.ToolStripMenuItem act = new WF.ToolStripMenuItem("动作");
+            act.DropDownItems.AddRange(new WF.ToolStripItem[]
+            {
+                Mi("摸摸头", delegate { PetFromMenu(); }),
+                Mi("喂她大白饭", delegate { Feed(); }),
+                Mi("抱抱她", delegate { DoHug(); }),
+                study,
+                Mi("让她休息", delegate { StopStudy(); }),
+                Mi("抱抱小狐狸", delegate { StartToy2(); }),
+                Mi("让她走走", delegate { StartWalkFromMenu(); }),
+                Sep(),
+                Mi("说句话", delegate { SayIdleLine(true); }),
+            });
+            m.Items.Add(act);
+
+            WF.ToolStripMenuItem aff = new WF.ToolStripMenuItem("好感度");
+            aff.DropDownItems.AddRange(new WF.ToolStripItem[]
+            {
+                Mi("查看当前好感度", delegate { Say("现在是 " + cfg.Affection.ToString("0") + " / 200。", 3.5); }),
+                Mi("+20", delegate { AddAffection(20.0); SaveCfg(); }),
+                Mi("-20", delegate { AddAffection(-20.0); SaveCfg(); }),
+                Mi("重置为 60", delegate
+                {
+                    AddAffection(60.0 - cfg.Affection);
+                    SaveCfg();
+                    Say("好感度回到 60 啦。", 3.0);
+                }),
+            });
+            m.Items.Add(aff);
+
+            WF.ToolStripMenuItem size = new WF.ToolStripMenuItem("大小");
+            size.DropDownItems.AddRange(new WF.ToolStripItem[]
+            {
+                Mi("小", delegate { SetScaleFromMenu(0.75); }),
+                Mi("标准", delegate { SetScaleFromMenu(1.0); }),
+                Mi("大", delegate { SetScaleFromMenu(1.28); }),
+                Mi("特大", delegate { SetScaleFromMenu(1.55); }),
+            });
+            m.Items.Add(size);
+
+            m.Items.Add(Sep());
+
+            topMostItem = new WF.ToolStripMenuItem("窗口置顶");
+            topMostItem.CheckOnClick = true;
+            topMostItem.Checked = cfg.TopMost;
+            topMostItem.Click += delegate { Topmost = topMostItem.Checked; cfg.TopMost = topMostItem.Checked; SaveCfg(); };
+            m.Items.Add(topMostItem);
+
+            autoStartItem = new WF.ToolStripMenuItem("开机自启");
+            autoStartItem.CheckOnClick = true;
+            autoStartItem.Checked = IsAutoStartEnabled();
+            autoStartItem.Click += delegate { SetAutoStart(autoStartItem.Checked); };
+            m.Items.Add(autoStartItem);
+
+            m.Items.Add(Mi("藏到托盘", delegate { HideToTray(); }));
+            m.Items.Add(Mi("使用说明", delegate { OpenReadme(); }));
+            m.Items.Add(Mi("退出", delegate { ExitApp(); }));
+
+            m.Opening += delegate
+            {
+                // 打开菜单时只刷新"会变"的两处，菜单本身只建一次（原来每次右键都重建 20 多个项）
+                if (topMostItem != null) topMostItem.Checked = Topmost;
+                if (autoStartItem != null) autoStartItem.Checked = IsAutoStartEnabled();
+                if (studyByCfgItem != null)
+                {
+                    string want = "按设置时长（" + cfg.StudyMinutes + " 分钟）";
+                    if (studyByCfgItem.Text != want) studyByCfgItem.Text = want;
+                }
+            };
+            return m;
+        }
+
+        private void SetScaleFromMenu(double s)
+        {
+            ApplyScale(s, true);
+            SaveCfg();
+        }
+
+        private void PetFromMenu()
+        {
+            if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return;
+            if (state == St.Crying)
+            {
+                SetState(St.AskHug, 0);
+                hugButton.Visibility = Visibility.Visible;
+                Say(Lines.Pick(rnd, Lines.AskHug), 8.0);
+                return;
+            }
+            if (studyWaitingPet)
+            {
+                studyWaitingPet = false;
+                StartStudy(cfg.StudyMinutes);
+                return;
+            }
+            SetState(St.Pet, 2.6);
+            mood = Math.Min(100.0, mood + 8);
+            Say(Lines.Pick(rnd, Lines.Pet), 3.6);
+            SpawnHeart(4);
+        }
+
+        private void ShowMenuAtCursor()
+        {
+            if (menu == null) return;
+            POINT p;
+            Desk.GetCursorPos(out p);
+            menu.Show(new SD.Point(p.X, p.Y));
+        }
+
+        private void HideToTray()
+        {
+            Hide();
+            SyncTimerInterval();   // 收起来就降到 500ms 心跳，别继续 25fps 空转
+        }
+
+        private void ShowFromTray()
+        {
+            if (!IsVisible) Show();
+            SyncTimerInterval();
+            Activate();
+        }
+
+        private void OpenReadme()
+        {
+            string path = Path.Combine(AppDir, "使用说明.txt");
+            try
+            {
+                if (File.Exists(path)) System.Diagnostics.Process.Start("notepad.exe", "\"" + path + "\"");
+                else Say("说明文件不见啦。", 3.0);
+            }
+            catch { }
+        }
+
+    }
+}

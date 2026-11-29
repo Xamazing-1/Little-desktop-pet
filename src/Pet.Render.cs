@@ -1,0 +1,287 @@
+// 小小桌宠 · 画面与素材：帧选择、解码加载、图片框、影子
+// 小小桌宠 · 桌面宠物主程序
+// 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
+// 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using WF = System.Windows.Forms;
+using SD = System.Drawing;
+
+namespace XiaoxiaoZhuochong
+{
+    internal sealed partial class PetWindow
+    {
+        // 单程总时长：原来每帧都用循环把 11 个数加一遍，现在启动时算一次
+        private static readonly long ToyTotalMs = SumToy();
+
+        private static long SumToy()
+        {
+            long s = 0;
+            for (int i = 0; i < ToyStepMs.Length; i++) s += ToyStepMs[i];
+            return s;
+        }
+
+        // 帧解码宽度：源图 896×1485，但屏幕上最大也就 1.6 倍缩放后再乘 DPI 那么宽
+        // （150% DPI 下约 390 物理像素）。按原图解码每帧要 1~5MB，59 帧白占几百 MB；
+        // 这里按"最大显示尺寸"解码，正好 1:1 命中像素，再大的分辨率在屏幕上也看不出来。
+        private static int FrameDecodeWidth()
+        {
+            double dpi = 1.0;
+            try
+            {
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+                    dpi = g.DpiX / 96.0;
+            }
+            catch { }
+            if (dpi <= 0.1 || dpi > 4.0) dpi = 1.0;
+            double maxCharW = BASE_HEIGHT * 1.6 * 0.605;      // 最大缩放（1.6 倍）下的角色宽度（DIP）
+            int w = (int)Math.Ceiling(maxCharW * dpi);        // 换算成物理像素
+            if (w < 360) w = 360;
+            if (w > 896) w = 896;
+            return w;
+        }
+
+        // 同步解码只留 idle 一帧：窗口尺寸、宽高比、第一眼画面都靠它，约 25ms；
+        // 其余 58 帧（含眨眼、摸头）全部后台解码，启动主线程不再为 44MB PNG 等 100ms 以上。
+        private static readonly string[] SyncFrames = new string[] { "idle" };
+
+        private static BitmapImage DecodeFrame(string name, int decodeW)
+        {
+            string path = Path.Combine(FrameDir, name + ".png");
+            if (!File.Exists(path)) return null;
+            try
+            {
+                BitmapImage bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = new Uri(path);
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                if (decodeW < 896) bmp.DecodePixelWidth = decodeW;
+                bmp.EndInit();
+                bmp.Freeze();       // 冻结后可跨线程使用，后台线程建好、UI 线程直接用
+                return bmp;
+            }
+            catch { return null; }
+        }
+
+        // 加载策略：先同步解码 4 帧"开门就要用"的（约 20~30ms），窗口立刻能显示；
+        // 其余 55 帧丢给后台线程解码，完成后再回 UI 线程并入字典。
+        // 这样启动不再被 44MB PNG 的解码卡住，主线程也不用等 IO。
+        private void LoadFrames()
+        {
+            int decodeW = FrameDecodeWidth();
+            string[] names = FrameNames;
+            Log("frames begin ms=" + clock.ElapsedMilliseconds);
+
+            for (int i = 0; i < SyncFrames.Length; i++)
+            {
+                BitmapImage b = DecodeFrame(SyncFrames[i], decodeW);
+                if (b != null) frames[SyncFrames[i]] = b;
+            }
+            Log("frames sync=" + frames.Count + " ms=" + clock.ElapsedMilliseconds);
+            if (!frames.ContainsKey("idle"))
+            {
+                throw new FileNotFoundException("找不到角色素材，请确认 assets\\body_v1\\idle.png 存在。", "idle.png");
+            }
+            BitmapImage idleImg = frames["idle"];
+            if (idleImg.PixelHeight > 0)
+            {
+                frameAspect = idleImg.PixelWidth / (double)idleImg.PixelHeight;
+            }
+
+            // 每帧的可见区域（归一化到整块画布），用来算摸头/捏脸热区
+            string boxPath = Path.Combine(FrameDir, "frames.txt");
+            if (File.Exists(boxPath))
+            {
+                foreach (string raw in File.ReadAllLines(boxPath))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith("#")) continue;
+                    string[] parts = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length < 5) continue;
+                    try
+                    {
+                        frameBox[parts[0]] = new Rect(
+                            double.Parse(parts[1], CultureInfo.InvariantCulture),
+                            double.Parse(parts[2], CultureInfo.InvariantCulture),
+                            double.Parse(parts[3], CultureInfo.InvariantCulture) - double.Parse(parts[1], CultureInfo.InvariantCulture),
+                            double.Parse(parts[4], CultureInfo.InvariantCulture) - double.Parse(parts[2], CultureInfo.InvariantCulture));
+                    }
+                    catch { }
+                }
+            }
+
+            Log("decodeW=" + decodeW + " sync=" + frames.Count + " px=" + idleImg.PixelWidth + "x" + idleImg.PixelHeight + " ms=" + clock.ElapsedMilliseconds);
+            StartAsyncFrameLoad(decodeW);
+        }
+
+        // 剩下 55 帧后台解码。解码出来的 BitmapImage 已 Freeze，可以安全地跨线程传递；
+        // 字典本身只在 UI 线程写（Dispatcher 回调里合并），所以不需要锁。
+        private void StartAsyncFrameLoad(int decodeW)
+        {
+            string[] names = FrameNames;
+            HashSet<string> already = new HashSet<string>(frames.Keys);   // 后台线程只读这份快照，不碰字典
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                BitmapImage[] imgs = new BitmapImage[names.Length];
+                // 后台同样并行：55 张各自独立解码，4 核上约 120ms 全部就绪
+                System.Threading.Tasks.Parallel.For(0, names.Length, i =>
+                {
+                    if (already.Contains(names[i])) return;
+                    imgs[i] = DecodeFrame(names[i], decodeW);
+                });
+                List<KeyValuePair<string, BitmapImage>> done = new List<KeyValuePair<string, BitmapImage>>();
+                for (int i = 0; i < names.Length; i++)
+                {
+                    if (imgs[i] != null) done.Add(new KeyValuePair<string, BitmapImage>(names[i], imgs[i]));
+                }
+                if (done.Count == 0) return;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    for (int i = 0; i < done.Count; i++) frames[done[i].Key] = done[i].Value;
+                    Log("async frames merged=" + done.Count + " total=" + frames.Count + " ms=" + clock.ElapsedMilliseconds);
+                }));
+            });
+        }
+
+        private void LoadPuff()
+        {
+            string path = Path.Combine(AppDir, "assets", "fx", "puff.png");
+            if (!File.Exists(path)) return;
+            BitmapImage b = new BitmapImage();
+            b.BeginInit();
+            b.UriSource = new Uri(path);
+            b.CacheOption = BitmapCacheOption.OnLoad;
+            b.EndInit();
+            b.Freeze();
+            puff = b;
+        }
+
+        // 说话用的可爱字体：优先用随素材带的站酷快乐体（assets\fonts\zcool_kuaile.ttf），
+        // 文件缺失或加载失败时退回系统自带的幼圆，再退不回就用雅黑
+        private FontFamily LoadCuteFont()
+        {
+            try
+            {
+                string dir = Path.Combine(AppDir, "assets", "fonts");
+                string file = Path.Combine(dir, "zcool_kuaile.ttf");
+                if (File.Exists(file))
+                {
+                    FontFamily ff = new FontFamily(new Uri(dir + Path.DirectorySeparatorChar), "./#ZCOOL KuaiLe");
+                    Typeface tf = new Typeface(ff, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+                    GlyphTypeface gt;
+                    if (tf.TryGetGlyphTypeface(out gt)) return ff;
+                }
+            }
+            catch { }
+            return new FontFamily("YouYuan, 幼圆, Microsoft YaHei UI, Microsoft YaHei");
+        }
+
+        private string FrameForState()
+        {
+            int tier = AffTier();
+            if (dragging && tier == 0) return "cling";      // 拉她也不动，死抓住地面
+            if (tier == 0 && (state == St.Idle || state == St.Pet)) return "resist_a";
+
+            switch (state)
+            {
+                case St.Pet: return "petting";
+                case St.PinchL: return "pinch_left";
+                case St.PinchR: return "pinch_right";
+                case St.Annoyed1: return "annoyed_1";
+                case St.Annoyed2: return "annoyed_2";
+                case St.Annoyed3: return "annoyed_3";
+                case St.Crying: return "crying";
+                case St.AskHug: return "asking_hug";
+                case St.Hug: return "hugging";
+                case St.FeedBase: return "feeding_base";
+                case St.FeedReady: return "feeding_ready";
+                case St.Chew:
+                    return ((int)(now - stateStart).TotalMilliseconds / 340) % 2 == 0 ? "feeding_chew" : "feeding_base";
+                case St.Study:
+                    return studyLeft < studyTotal * 0.35 ? "study_tired" : "study";
+                case St.Toy:
+                    {
+                        // 抱小狐狸：12 帧来回循环。每段时长按相邻帧位移量分配（跨度大的段走得快、跨度小的段走得慢），
+                        // 整体节奏均匀，单程约 2.3 秒，比原先每帧 150ms 明显慢一些
+                        long el2 = (long)(now - stateStart).TotalMilliseconds;
+                        long per = ToyTotalMs;                     // 预计算，不再每帧求和
+                        long pt = el2 % (per * 2);
+                        if (pt >= per) pt = per * 2 - pt;   // 往返
+                        int idx2 = 0;
+                        long acc2 = 0;
+                        for (int i2 = 0; i2 < ToyStepMs.Length; i2++)
+                        {
+                            acc2 += ToyStepMs[i2];
+                            if (pt < acc2) { idx2 = i2; break; }
+                        }
+                        return ToyFrames[idx2];
+                    }
+                case St.Walk:
+                    {
+                        // 走路：27 帧按源视频 24fps 原速播放（每帧 41.67ms），循环闭合。
+                        // 相位用 walkPhaseMs（按播放速率累加），起步/收尾减速时步频跟着变慢，脚不打滑
+                        int idx = (int)((walkPhaseMs % WALK_TOTAL_MS) / WALK_FRAME_MS);
+                        if (idx < 0) idx = 0;
+                        if (idx >= WalkFrames.Length) idx = WalkFrames.Length - 1;
+                        return WalkFrames[idx];
+                    }
+                default:
+                    if (tier == 0) return "resist_a";       // 抗拒期：扣着盆抱臂，赖在原地
+                    if (now < resistShowUntil) return "resist_b";   // 小心翼翼期偶尔抗议一下
+                    if (now < blinkUntil) return "idle_blink";
+                    if (now < smileUntil) return "blink";
+                    return "idle";
+            }
+        }
+
+        private void UpdateFrame()
+        {
+            string name = FrameForState();
+            if (name != currentFrame) SetImage(name);
+            // 走路素材本身朝左：往右走时水平镜像
+            bool flip = (state == St.Walk && walkDir > 0);
+            ApplyFlip(flip);
+        }
+
+        private void SetImage(string name)
+        {
+            BitmapImage bmp;
+            if (frames.TryGetValue(name, out bmp))
+            {
+                charImage.Source = bmp;
+                currentFrame = name;
+                ApplyImageBox();
+                return;
+            }
+            // 这一帧还在后台解码：保持当前画面，不更新 currentFrame，下一帧自然会重试
+            if (currentFrame.Length == 0 && frames.TryGetValue("idle", out bmp))
+            {
+                charImage.Source = bmp;
+                ApplyImageBox();
+            }
+        }
+
+        // 行走帧统一放大 11%，让她走路时和站着一样高；其余帧按原尺寸
+        private void ApplyImageBox()
+        {
+            double k = (currentFrame.StartsWith("walk_")) ? WALK_ZOOM : 1.0;
+            charImage.Width = charW * k;
+            charImage.Height = charSize * k;
+        }
+
+    }
+}

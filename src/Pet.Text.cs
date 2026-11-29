@@ -1,0 +1,133 @@
+// 小小桌宠 · 气泡与台词：说话、气泡淡入淡出、闲聊节流
+// 小小桌宠 · 桌面宠物主程序
+// 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
+// 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using WF = System.Windows.Forms;
+using SD = System.Drawing;
+
+namespace XiaoxiaoZhuochong
+{
+    internal sealed partial class PetWindow
+    {
+        private void Say(string text, double seconds)
+        {
+            bubbleText.Text = text;
+            bubbleTarget = 1.0;
+            bubbleHideAt = now.AddSeconds(seconds);
+            lastLineAt = now;
+        }
+
+        private void UpdateBubble()
+        {
+            // 求抱抱时气泡要一直挂着，哭了则隔一会儿提醒一次
+            if (state == St.AskHug)
+            {
+                if (now > bubbleHideAt) bubbleHideAt = now.AddSeconds(3);
+            }
+            else if (state == St.Crying && now > bubbleHideAt)
+            {
+                bubbleText.Text = "呜……摸摸我的头，好不好。";
+                bubbleHideAt = now.AddSeconds(5);
+                lastLineAt = now;
+            }
+
+            double target = now < bubbleHideAt ? 1.0 : 0.0;
+            bubbleTarget = target;
+            // 缓动到接近目标就直接贴上去：气泡不透明时不再每帧写一次 Opacity
+            double bd = target - bubbleAlpha;
+            if (Math.Abs(bd) > 0.004)
+            {
+                bubbleAlpha += bd * Math.Min(1.0, dt * 9.0);
+                if (Math.Abs(target - bubbleAlpha) < 0.01) bubbleAlpha = target;
+                bubble.Opacity = bubbleAlpha;
+                if (bubbleTail != null) bubbleTail.Opacity = bubbleAlpha;
+            }
+            else if (bubbleAlpha != target)
+            {
+                bubbleAlpha = target;
+                bubble.Opacity = target;
+                if (bubbleTail != null) bubbleTail.Opacity = target;
+            }
+
+            double hbTarget = (state == St.AskHug) ? 1.0 : 0.0;
+            double cur = hugButton.Opacity;
+            double hd = hbTarget - cur;
+            if (Math.Abs(hd) > 0.004)
+            {
+                double nv = cur + hd * Math.Min(1.0, dt * 5.0);
+                hugButton.Opacity = (Math.Abs(hbTarget - nv) < 0.01) ? hbTarget : nv;
+            }
+            else if (cur != hbTarget) hugButton.Opacity = hbTarget;
+            if (state != St.AskHug && hugButton.Opacity < 0.05) hugButton.Visibility = Visibility.Collapsed;
+            else if (state == St.AskHug) hugButton.Visibility = Visibility.Visible;
+
+            // 读书时的计时气泡（改成头顶的时间条了，这里只在开始/暂停时提示一次）
+            if (state == St.Study && !studyPaused && onceStudyTip)
+            {
+                onceStudyTip = false;
+                int total = (int)Math.Ceiling(studyLeft);
+                bubbleText.Text = "陪你看书 " + (total / 60).ToString("00") + ":" + (total % 60).ToString("00");
+                bubbleTarget = 0.95;
+                bubbleHideAt = now.AddSeconds(2.0);
+                studyBubbleAt = now;
+            }
+        }
+
+        private void UpdateChatter()
+        {
+            if (!cfg.Chatter) return;
+            if (now < nextChatter) return;
+            double interval = cfg.ChatterInterval * (0.78 + rnd.NextDouble() * 0.5) * AffChatterScale();
+            nextChatter = now.AddSeconds(Math.Max(12.0, interval));
+
+            if (state == St.Crying || state == St.AskHug || state == St.Hug) return;
+            if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return;
+            if (state == St.Toy) return;   // 正忙着抱玩偶，别插嘴
+
+            string[] pool;
+            if (state == St.Study)
+            {
+                if (rnd.Next(2) == 0) return;
+                pool = Lines.Study;
+            }
+            else if (hunger > 68 && rnd.Next(3) > 0)
+            {
+                pool = Lines.Hungry;
+            }
+            else
+            {
+                pool = Lines.Idle;
+            }
+
+            string line = Lines.Pick(rnd, pool);
+            if (line == lastChatter) line = Lines.Pick(rnd, pool);
+            lastChatter = line;
+            Say(line, 5.0);
+        }
+
+        private void SayIdleLine(bool force)
+        {
+            string[] pool = hunger > 70 ? Lines.Hungry : Lines.Idle;
+            Say(Lines.Pick(rnd, pool), 5.0);
+        }
+
+        // -------------------------------------------------------- 托盘与菜单
+
+    }
+}
