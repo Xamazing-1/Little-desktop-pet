@@ -91,17 +91,23 @@ namespace XiaoxiaoZhuochong
         private void StartToy()
         {
             if (!CanIdleAct()) return;
-            BeginToy();
-            if (rnd.Next(2) == 0) Say("抱着小狐狸，就不无聊了。", 3.2);
-            Log("toy");
+            ReadyThen(ToyFrames, "我这就去抱小狐狸…", delegate
+            {
+                BeginToy();
+                if (rnd.Next(2) == 0) Say("抱着小狐狸，就不无聊了。", 3.2);
+                Log("toy");
+            });
         }
 
         private void StartToy2()
         {
             if (dragging) return;
-            BeginToy();
-            Say("抱着小狐狸，就不无聊了。", 3.2);
-            Log("toy menu");
+            ReadyThen(ToyFrames, "我这就去抱小狐狸…", delegate
+            {
+                BeginToy();
+                Say("抱着小狐狸，就不无聊了。", 3.2);
+                Log("toy menu");
+            });
         }
 
         // 两个入口只差"前置条件"和"说不说话"，公共的三步收在这里
@@ -122,27 +128,30 @@ namespace XiaoxiaoZhuochong
         private void StartWalk()
         {
             if (!CanIdleAct()) return;
-            walkDir = rnd.Next(2) == 0 ? -1 : 1;
-            walkPos = Left;                                   // 每次开走都以窗口当前位置为起点
-            SetState(St.Walk, 5.0 + rnd.NextDouble() * 4.0);   // 走 5~9 秒，走到边上自己掉头
-            lastMove = now;
-            ApplyFlip(walkDir > 0);
-            SnapFlip();
-            if (rnd.Next(3) == 0) Say("走两步～坐得腿都麻了。", 3.2);
-            Log("walk dir=" + walkDir);
+            ReadyThen(WalkFrames, "等我穿好鞋…", delegate
+            {
+                BeginWalk(5.0 + rnd.NextDouble() * 4.0, rnd.Next(3) == 0);   // 走 5~9 秒
+            });
         }
 
         private void StartWalkFromMenu()
         {
             if (dragging) return;
             if (state != St.Idle) return;
+            ReadyThen(WalkFrames, "等我穿好鞋…", delegate { BeginWalk(8.0, false); });
+        }
+
+        // 真正开走：自动/菜单两个入口只差时长与说不说话
+        private void BeginWalk(double seconds, bool speak)
+        {
             walkDir = rnd.Next(2) == 0 ? -1 : 1;
-            walkPos = Left;
-            SetState(St.Walk, 8.0);
+            walkPos = Left;                                   // 每次开走都以窗口当前位置为起点
+            SetState(St.Walk, seconds);                        // 走到边上自己掉头
             lastMove = now;
             ApplyFlip(walkDir > 0);
             SnapFlip();
-            Log("walk menu");
+            if (speak) Say("走两步～坐得腿都麻了。", 3.2);
+            Log("walk dir=" + walkDir);
         }
 
         private void UpdateWalk()
@@ -201,6 +210,9 @@ namespace XiaoxiaoZhuochong
         private void UpdateIdleActs()
         {
             if (!CanIdleAct()) return;
+            // 快到点才预取：惰性帧不进启动包，也不一直常驻；预取是后台线程，UI 不卡
+            if ((nextWalk - now).TotalSeconds < 4) PrefetchFrames(WalkFrames, null);
+            if ((nextToy - now).TotalSeconds < 4) PrefetchFrames(ToyFrames, null);
             if (now >= nextToy)
             {
                 StartToy();

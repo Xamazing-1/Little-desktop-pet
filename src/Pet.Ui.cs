@@ -288,6 +288,7 @@ namespace XiaoxiaoZhuochong
             cfg.Scale = s;
             charSize = BASE_HEIGHT * s;
             charW = charSize * frameAspect;
+            appliedBoxZoom = -1;        // 缩放变了，图片框尺寸要重算一次
             double w = Math.Max(charW + 24.0, 300.0);
             double h = charSize + BUBBLE_SPACE;
 
@@ -321,6 +322,17 @@ namespace XiaoxiaoZhuochong
             if (Top < minTop) Top = minTop;
         }
 
+        // 托盘提示：素材还在读时显示 已加载/需要 的进度，读完显示名字。
+        // 惰性帧（走路/抱狐狸）不计入分母，否则永远显示不满。
+        private void UpdateTrayTip()
+        {
+            if (notify == null) return;
+            int need = FrameNames.Length - WalkFrames.Length - ToyFrames.Length;
+            notify.Text = frames.Count >= need
+                ? "小小桌宠 · 图鲸鲸"
+                : "小小桌宠 · 正在准备素材 " + frames.Count + "/" + need;
+        }
+
         private void BuildTray()
         {
             // 托盘/菜单属于"锦上添花"：建不出来就降级成没有托盘，但桌宠本身照常运行
@@ -335,7 +347,7 @@ namespace XiaoxiaoZhuochong
                 {
                     notify.Icon = SD.SystemIcons.Application;   // 图标文件坏了就用系统图标
                 }
-                notify.Text = "小小桌宠 · 图鲸鲸";
+                UpdateTrayTip();            // 素材还没加载完时显示进度，加载完自动换成名字
                 notify.Visible = true;
                 notify.DoubleClick += delegate { ShowFromTray(); };
 

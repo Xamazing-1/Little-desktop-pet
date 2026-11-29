@@ -209,6 +209,7 @@ private double hungerBase = 22.0;
 
         // 抚摸 / 拖动
         private Zone dragZone = Zone.Move;
+        private bool inTick;               // 是否正在 Tick 里（交互触发的立即渲染要跳过）
         private bool dragging;
         private bool gotPet;
         private bool gotPinch;
@@ -581,6 +582,28 @@ private double hungerBase = 22.0;
             e.Handled = true;
         }
 
+        // 交互后立刻把画面推到位：以前点她一下、换一次状态，要等下一次 Tick（安静档 100ms）才换帧，
+        // 现在鼠标抬起这类离散操作直接同步刷一次，视觉延迟从「最多 100ms」降到毫秒级。
+        // Tick 内部调用时 inTick=true，直接跳过——那一帧本来就会画。
+        private void PushFrameNow()
+        {
+            if (inTick || !IsVisible || charImage == null) return;
+            long t0 = DebugOn ? clock.ElapsedTicks : 0;
+            try
+            {
+                now = DateTime.Now;
+                UpdateFrame();
+                UpdateTransforms();
+            }
+            catch { }               // 渲染出问题不能反过来影响交互本身
+            SyncTimerInterval();
+            if (DebugOn)
+            {
+                double ms = (clock.ElapsedTicks - t0) * 1000.0 / Stopwatch.Frequency;
+                if (ms > 1.0) Log("push render " + ms.ToString("0.00") + "ms");
+            }
+        }
+
         private void Tick(object sender, EventArgs e)
         {
             if (degraded) return;       // 降级后定时器已停，这里只是双保险
@@ -599,6 +622,7 @@ private double hungerBase = 22.0;
             // dt 用高精度计时器算，不用 DateTime.Now：系统时钟只有 ~15.6ms 的粒度，
             // 刷新提到 21.5ms 之后两次 Tick 常常读到同一个时刻（dt=0），会被下面的兜底值 0.033 顶掉，
             // 位置就被多推进一大截——走路会比设定的速度还快 7 成
+            inTick = true;
             now = DateTime.Now;
             if (lastClockTicks > 0)
                 dt = (ticksNow - lastClockTicks) / (double)Stopwatch.Frequency;
@@ -632,6 +656,7 @@ private double hungerBase = 22.0;
                 tickCostMsEma = tickCostMsEma < 0 ? costMs : tickCostMsEma * 0.95 + costMs * 0.05;
                 if (costMs > tickCostMsMax) tickCostMsMax = costMs;
             }
+            inTick = false;
             ReportMetrics();
         }
 
@@ -667,6 +692,7 @@ private double hungerBase = 22.0;
             };
             modLogic = delegate
             {
+                RunPendingAction();     // 素材没就绪时排队的动作，到齐了在这里补上
                 UpdateProgress();
                 UpdateIdleActs();
                 UpdateWalk();

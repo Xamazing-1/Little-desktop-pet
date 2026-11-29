@@ -172,6 +172,9 @@ namespace XiaoxiaoZhuochong
                 System.Threading.Tasks.Parallel.For(0, names.Length, i =>
                 {
                     if (already.Contains(names[i])) return;
+                    // 走路 27 帧 + 抱狐狸 12 帧合计约 40MB 解码内存，平时用不到：
+                    // 不随启动一起加载，等这次动作排到点前 4 秒再后台预取（见 UpdateIdleActs）
+                    if (IsLazyGroup(names[i])) return;
                     imgs[i] = DecodeFrame(names[i], decodeW);
                 });
                 List<KeyValuePair<string, BitmapImage>> done = new List<KeyValuePair<string, BitmapImage>>();
@@ -183,6 +186,7 @@ namespace XiaoxiaoZhuochong
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     for (int i = 0; i < done.Count; i++) frames[done[i].Key] = done[i].Value;
+                    UpdateTrayTip();
                     Log("async frames merged=" + done.Count + " total=" + frames.Count + " ms=" + clock.ElapsedMilliseconds);
                     // 素材缺帧不是致命错误：缺的帧继续用当前/idle 顶着，但要留一条能被定位的记录
                     int missing = FrameNames.Length - frames.Count;
@@ -278,6 +282,115 @@ namespace XiaoxiaoZhuochong
             }
         }
 
+        // -------------------------------------------------------- 按需加载
+
+        // 这两组帧只在特定动作里用：走路 27 帧、抱狐狸 12 帧。启动不加载，动作前预取、动作后释放。
+        private static bool IsLazyGroup(string name)
+        {
+            return name.StartsWith("walk_", StringComparison.Ordinal) || name.StartsWith("toy_", StringComparison.Ordinal);
+        }
+
+        private readonly HashSet<string> lazyLoading = new HashSet<string>();
+
+        /// <summary>后台预取一组帧；已经有的、正在解码的都跳过，完成后回 UI 线程并入字典。</summary>
+        private void PrefetchFrames(string[] names, Action done)
+        {
+            List<string> todo = new List<string>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (frames.ContainsKey(names[i]) || lazyLoading.Contains(names[i])) continue;
+                todo.Add(names[i]);
+            }
+            if (todo.Count == 0)
+            {
+                if (done != null) done();
+                return;
+            }
+            string[] want = todo.ToArray();
+            for (int i = 0; i < want.Length; i++) lazyLoading.Add(want[i]);
+            int decodeW = FrameDecodeWidth();
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                BitmapImage[] imgs = new BitmapImage[want.Length];
+                System.Threading.Tasks.Parallel.For(0, want.Length, i => { imgs[i] = DecodeFrame(want[i], decodeW); });
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    for (int i = 0; i < want.Length; i++)
+                    {
+                        lazyLoading.Remove(want[i]);
+                        if (imgs[i] != null) frames[want[i]] = imgs[i];
+                    }
+                    Log("prefetch " + want.Length + " frames total=" + frames.Count);
+                    UpdateTrayTip();
+                    if (done != null) done();
+                }));
+            });
+        }
+
+        /// <summary>动作结束、这组帧暂时用不到：还掉，回到「只常驻常用帧」的内存水位。</summary>
+        private void ReleaseFrames(string prefix)
+        {
+            List<string> drop = null;
+            foreach (string key in frames.Keys)
+            {
+                if (!key.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (drop == null) drop = new List<string>();
+                drop.Add(key);
+            }
+            if (drop == null) return;
+            for (int i = 0; i < drop.Count; i++) frames.Remove(drop[i]);
+            Log("release " + prefix + " n=" + drop.Count + " left=" + frames.Count);
+            UpdateTrayTip();
+            // 主动回收一次：默认 GC 不会立刻把刚放掉的几十 MB 还给系统，工作集会停在动作峰值上。
+            // 只在动作结束（一分钟最多一两次）时做，且是阻塞式完整回收，不会在动作中途卡帧。
+            try
+            {
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+            }
+            catch { }
+        }
+
+        // 动作要用的帧没就绪时先排进队列（并给一句提示），等预取完成后的那一帧再执行
+        private Action pendingAction;
+        private string[] pendingGroup;
+
+        private void DeferUntilFrames(string[] group, string hint, Action start)
+        {
+            pendingAction = start;
+            pendingGroup = group;
+            if (hint != null) Say(hint, 2.0);
+            PrefetchFrames(group, null);
+        }
+
+        private void RunPendingAction()
+        {
+            if (pendingAction == null) return;
+            if (pendingGroup != null)
+            {
+                for (int i = 0; i < pendingGroup.Length; i++)
+                    if (!frames.ContainsKey(pendingGroup[i])) return;
+            }
+            Action act = pendingAction;
+            pendingAction = null;
+            pendingGroup = null;
+            act();
+        }
+
+        // 素材齐了就直接开始，没齐就先排队——返回 false 表示这次没开始
+        private bool ReadyThen(string[] group, string hint, Action start)
+        {
+            for (int i = 0; i < group.Length; i++)
+            {
+                if (frames.ContainsKey(group[i])) continue;
+                DeferUntilFrames(group, hint, start);
+                return false;
+            }
+            start();
+            return true;
+        }
+
         private void UpdateFrame()
         {
             string name = FrameForState();
@@ -306,9 +419,15 @@ namespace XiaoxiaoZhuochong
         }
 
         // 行走帧统一放大 11%，让她走路时和站着一样高；其余帧按原尺寸
+        private double appliedBoxZoom = -1;
+
         private void ApplyImageBox()
         {
+            // 尺寸只有「走路放大 11%」和「原尺寸」两档：同一档内换帧不该再写 Width/Height。
+            // 以前走路 24fps 每帧都写一次宽高，等于每帧触发一次布局计算。
             double k = (currentFrame.StartsWith("walk_")) ? WALK_ZOOM : 1.0;
+            if (k == appliedBoxZoom) return;
+            appliedBoxZoom = k;
             charImage.Width = charW * k;
             charImage.Height = charSize * k;
         }

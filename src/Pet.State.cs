@@ -42,6 +42,7 @@ namespace XiaoxiaoZhuochong
 
         private void SetState(St s, double seconds)
         {
+            St prev = state;
             if (s != state) Log("state " + state + " -> " + s + (seconds > 0 ? " (" + seconds + "s)" : ""));
             state = s;
             stateStart = now;
@@ -72,6 +73,11 @@ namespace XiaoxiaoZhuochong
             {
                 SetImage("asking_hug");
             }
+            // 大动作的帧不常驻：离开走路/抱狐狸就把那组帧还掉（几十 MB），下次开演前再预取
+            if (prev == St.Walk && s != St.Walk) ReleaseFrames("walk_");
+            if (prev == St.Toy && s != St.Toy) ReleaseFrames("toy_");
+            // 交互引起的状态变化立刻反映到画面（Tick 内部调用时 PushFrameNow 会自动跳过）
+            PushFrameNow();
         }
 
         private void OnTimeout()

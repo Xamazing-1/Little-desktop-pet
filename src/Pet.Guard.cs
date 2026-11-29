@@ -1,4 +1,4 @@
-// 小小桌宠 · 稳定性：模块隔离、熔断、降级、指标
+﻿// 小小桌宠 · 稳定性：模块隔离、熔断、降级、指标
 
 using System;
 using System.Collections.Generic;
@@ -127,7 +127,7 @@ namespace XiaoxiaoZhuochong
             double minutes = Math.Max(0.0, (now - startedAt).TotalSeconds) / 60.0;
             return "运行 " + minutes.ToString("0") + " 分钟 · 内存 " + mem + " MB · 帧耗时 "
                 + (tickCostMsEma < 0 ? 0.0 : tickCostMsEma).ToString("0.0") + " ms · 异常 "
-                + errorTotal + " 次" + (degraded ? " · 已降级" : "");
+                + errorTotal + " 次 · 素材 " + frames.Count + " 帧" + (degraded ? " · 已降级" : "");
         }
 
         private void ReportMetrics()
@@ -139,6 +139,7 @@ namespace XiaoxiaoZhuochong
             catch { }
             Log("metrics mem=" + mem + "MB tickAvg=" + (tickCostMsEma < 0 ? 0 : tickCostMsEma).ToString("0.00")
                 + "ms tickMax=" + tickCostMsMax.ToString("0.00") + "ms particlesPeak=" + particlesPeak
+                + " frames=" + frames.Count
                 + " hunger=" + HungerNow().ToString("0.0")
                 + " errors=" + errorTotal + " degraded=" + degraded);
         }

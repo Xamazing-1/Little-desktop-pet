@@ -31,6 +31,15 @@ namespace XiaoxiaoZhuochong
             bubbleTarget = 1.0;
             bubbleHideAt = now.AddSeconds(seconds);
             lastLineAt = now;
+            // 开口的瞬间就要看得见：先把透明度抬到 0.45，后面的淡入淡出仍由 Tick 接管。
+            // 以前在安静档（100ms 一帧）点菜单说话，气泡最多要等 100ms 才开始淡入。
+            if (bubble != null && bubbleAlpha < 0.45)
+            {
+                bubbleAlpha = 0.45;
+                bubble.Opacity = bubbleAlpha;
+                if (bubbleTail != null) bubbleTail.Opacity = bubbleAlpha;
+            }
+            PushFrameNow();
         }
 
         private void UpdateBubble()
