@@ -333,6 +333,8 @@ private double hungerBase = 22.0;
 
             now = DateTime.Now;
             startedAt = now;
+            // 启动打一行版本：用户发来的 debug.log 第一条就能确认跑的是哪一版
+            Log("boot " + AppInfo.Version + " " + Environment.OSVersion.VersionString);
             nextBlink = now.AddSeconds(2.5 + rnd.NextDouble() * 3);
             nextSmile = now.AddSeconds(18 + rnd.NextDouble() * 20);
             nextChatter = now.AddSeconds(12 + rnd.NextDouble() * 15);
