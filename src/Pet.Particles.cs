@@ -85,6 +85,14 @@ namespace XiaoxiaoZhuochong
 
         private void AddParticle(TextBlock tb, double spreadBias)
         {
+            // 限流：粒子上限到了就不再生成（把已取出的元素还回池子），
+            // 防止某个动作被反复触发时把 UI 线程拖死
+            if (particles.Count >= MaxParticles)
+            {
+                tb.Text = "";
+                txtPool.Push(tb);
+                return;
+            }
             double baseX = (Width - charW) * 0.5 + charW * 0.5;
             double baseY = charSize * 0.10;
             Particle p = new Particle();
@@ -109,6 +117,12 @@ namespace XiaoxiaoZhuochong
         // 通用的粒子（云朵、星光用，重力可关掉）
         private void AddParticleEl(FrameworkElement el, double x, double y, double vx, double vy, double life, double g)
         {
+            if (particles.Count >= MaxParticles)
+            {
+                if (el is TextBlock) { ((TextBlock)el).Text = ""; txtPool.Push((TextBlock)el); }
+                else if (el is System.Windows.Controls.Image) { ((System.Windows.Controls.Image)el).Source = null; imgPool.Push((System.Windows.Controls.Image)el); }
+                return;
+            }
             Particle p = new Particle();
             p.El = el;
             p.X = x;

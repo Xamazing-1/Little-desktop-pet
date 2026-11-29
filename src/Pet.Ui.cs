@@ -323,21 +323,32 @@ namespace XiaoxiaoZhuochong
 
         private void BuildTray()
         {
-            notify = new WF.NotifyIcon();
+            // 托盘/菜单属于"锦上添花"：建不出来就降级成没有托盘，但桌宠本身照常运行
             try
             {
-                notify.Icon = new SD.Icon(IconPath);
-            }
-            catch
-            {
-                notify.Icon = SD.SystemIcons.Application;
-            }
-            notify.Text = "小小桌宠 · 图鲸鲸";
-            notify.Visible = true;
-            notify.DoubleClick += delegate { ShowFromTray(); };
+                notify = new WF.NotifyIcon();
+                try
+                {
+                    notify.Icon = new SD.Icon(IconPath);
+                }
+                catch
+                {
+                    notify.Icon = SD.SystemIcons.Application;   // 图标文件坏了就用系统图标
+                }
+                notify.Text = "小小桌宠 · 图鲸鲸";
+                notify.Visible = true;
+                notify.DoubleClick += delegate { ShowFromTray(); };
 
-            menu = BuildMenu();
-            notify.ContextMenuStrip = menu;
+                menu = BuildMenu();
+                notify.ContextMenuStrip = menu;
+            }
+            catch (Exception ex)
+            {
+                LogThrottled("tray", "warn 托盘/菜单创建失败，已降级为无托盘：" + ex.Message, 5.0);
+                try { if (notify != null) { notify.Visible = false; notify.Dispose(); } } catch { }
+                notify = null;
+                menu = null;
+            }
         }
 
         // 菜单项构造的两行样板收成两个小工具方法，BuildMenu 里就能一眼看出菜单结构
@@ -425,6 +436,8 @@ namespace XiaoxiaoZhuochong
 
             m.Items.Add(Mi("藏到托盘", delegate { HideToTray(); }));
             m.Items.Add(Mi("使用说明", delegate { OpenReadme(); }));
+            m.Items.Add(Mi("运行状态", delegate { Say(StatusText(), 7.0); }));
+            m.Items.Add(Mi("重新运行", delegate { RecoverFromDegrade(); }));
             m.Items.Add(Mi("退出", delegate { ExitApp(); }));
 
             m.Opening += delegate

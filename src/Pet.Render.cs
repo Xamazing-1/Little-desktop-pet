@@ -63,18 +63,27 @@ namespace XiaoxiaoZhuochong
         {
             string path = Path.Combine(FrameDir, name + ".png");
             if (!File.Exists(path)) return null;
-            try
+            // 解码失败可能只是文件被杀软/同步盘短暂占用：退避 60ms 再试一次，仍失败才算真失败
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                BitmapImage bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.UriSource = new Uri(path);
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                if (decodeW < 896) bmp.DecodePixelWidth = decodeW;
-                bmp.EndInit();
-                bmp.Freeze();       // 冻结后可跨线程使用，后台线程建好、UI 线程直接用
-                return bmp;
+                try
+                {
+                    BitmapImage bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = new Uri(path);
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    if (decodeW < 896) bmp.DecodePixelWidth = decodeW;
+                    bmp.EndInit();
+                    bmp.Freeze();       // 冻结后可跨线程使用，后台线程建好、UI 线程直接用
+                    return bmp;
+                }
+                catch (Exception ex)
+                {
+                    if (attempt == 0) { Thread.Sleep(60); continue; }
+                    Log("decode fail " + name + ": " + ex.GetType().Name + " " + ex.Message);
+                }
             }
-            catch { return null; }
+            return null;
         }
 
         // 加载策略：先同步解码 4 帧"开门就要用"的（约 20~30ms），窗口立刻能显示；
@@ -106,7 +115,7 @@ namespace XiaoxiaoZhuochong
             string boxPath = Path.Combine(FrameDir, "frames.txt");
             if (File.Exists(boxPath))
             {
-                foreach (string raw in File.ReadAllLines(boxPath))
+                foreach (string raw in ReadAllLinesRetry(boxPath))
                 {
                     string line = raw.Trim();
                     if (line.Length == 0 || line.StartsWith("#")) continue;
@@ -153,6 +162,12 @@ namespace XiaoxiaoZhuochong
                 {
                     for (int i = 0; i < done.Count; i++) frames[done[i].Key] = done[i].Value;
                     Log("async frames merged=" + done.Count + " total=" + frames.Count + " ms=" + clock.ElapsedMilliseconds);
+                    // 素材缺帧不是致命错误：缺的帧继续用当前/idle 顶着，但要留一条能被定位的记录
+                    int missing = FrameNames.Length - frames.Count;
+                    if (missing > 0)
+                    {
+                        LogThrottled("missing-frames", "warn 缺帧 " + missing + " 张，相关动作会用 idle 兜底", 60.0);
+                    }
                 }));
             });
         }

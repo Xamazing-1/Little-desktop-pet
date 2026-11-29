@@ -333,6 +333,7 @@ namespace XiaoxiaoZhuochong
             timer = new DispatcherTimer(DispatcherPriority.Render);
             timer.Interval = TimeSpan.FromMilliseconds(40);
             timer.Tick += Tick;
+            InitModules();
             timer.Start();
 
             // 配置写盘防抖：连续微调只在停手 400ms 后写一次
@@ -359,6 +360,8 @@ namespace XiaoxiaoZhuochong
                         nextWalk = now.AddSeconds(10);
                         lastMove = now.AddSeconds(-95);
                     }
+                    // 故障注入：用来验证模块隔离与熔断（正常使用不会带这个 flag）
+                    if (flag.IndexOf("fault", StringComparison.OrdinalIgnoreCase) >= 0) faultMode = true;
                 }
                 catch { }
             }
@@ -593,9 +596,13 @@ namespace XiaoxiaoZhuochong
 
         private void Tick(object sender, EventArgs e)
         {
+            if (degraded) return;       // 降级后定时器已停，这里只是双保险
+
+            long t0 = clock.ElapsedTicks;
+
             // 收进托盘 / 被 Win+D 最小化时不推进任何动画：直接返回，CPU 降到 0。
             // （以前这里照样 25fps 跑完整套 UI 计算，只是画不出来，纯浪费）
-            long ticksNow = clock.ElapsedTicks;
+            long ticksNow = t0;
             if (!IsVisible || WindowState == WindowState.Minimized)
             {
                 lastClockTicks = ticksNow;
@@ -611,40 +618,105 @@ namespace XiaoxiaoZhuochong
             lastClockTicks = ticksNow;
             if (dt <= 0.0 || dt > 0.5) dt = 0.033;
 
-            UpdateStats();
-            UpdateAffection();
+            // 每一组都单独 try：粒子算炸了不该让画面不刷新，气泡炸了不该让走路停摆。
+            // 某组连续失败 3 次会被熔断 5 秒（直接跳过），累计 30 次则整体降级。
+            // 委托在构造时建好一次，避免每帧生成 6 个闭包。
+            RunModule("stats", modStats);
 
             if (timeLimited && now >= stateUntil)
             {
+                RunModule("timeout", modTimeout);
+            }
+
+            RunModule("logic", modLogic);
+            RunModule("render", modRender);
+            RunModule("particles", modParticles);
+            RunModule("text", modText);
+            RunModule("bars", modBars);
+
+            SyncTimerInterval();     // 按"这一帧之后还有没有东西在动"决定下一帧的间隔
+
+            // 帧耗时：指数平均（0.05）+ 峰值，用来在"运行状态"里给个直观的数。
+            // 前 10 帧包含首帧布局/纹理上传，属于冷启动成本，不计入平均，免得状态里显示 18ms 吓人
+            double costMs = (clock.ElapsedTicks - t0) * 1000.0 / Stopwatch.Frequency;
+            if (tickSamples < 10) tickSamples++;
+            else
+            {
+                tickCostMsEma = tickCostMsEma < 0 ? costMs : tickCostMsEma * 0.95 + costMs * 0.05;
+                if (costMs > tickCostMsMax) tickCostMsMax = costMs;
+            }
+            ReportMetrics();
+        }
+
+        // 模块执行器：熔断期间直接跳过；失败只记账，不向上抛
+        private void RunModule(string name, Action body)
+        {
+            if (ModuleBlocked(name)) return;
+            try
+            {
+                body();
+                ModuleOk(name);
+            }
+            catch (Exception ex)
+            {
+                ModuleFail(name, ex);
+            }
+        }
+
+        // 每个动画模块一个固定委托，构造时建一次，热路径上不再产生闭包
+        private Action modStats, modTimeout, modLogic, modRender, modParticles, modText, modBars;
+
+        private void InitModules()
+        {
+            modStats = delegate
+            {
+                UpdateStats();
+                UpdateAffection();
+            };
+            modTimeout = delegate
+            {
                 timeLimited = false;
                 OnTimeout();
-            }
-
-            UpdateProgress();
-            UpdateIdleActs();
-            UpdateWalk();
-            UpdateSparkle();
-            UpdateFullscreen();
-            UpdateBlink();
-            UpdateFrame();
-            UpdateFlip();
-            UpdateTransforms();
-
-            if (state == St.Crying && sootheSeconds > 1.4)
+            };
+            modLogic = delegate
             {
-                sootheSeconds = 0;
-                SetState(St.AskHug, 0);
-                Say(Lines.Pick(rnd, Lines.AskHug), 8.0);
-                SetImage("asking_hug");
-                hugButton.Visibility = Visibility.Visible;
-            }
-
-            UpdateParticles();
-            UpdateBubble();
-            UpdateChatter();
-            UpdateAffBar();
-            UpdateStudyBar();
-            SyncTimerInterval();     // 按"这一帧之后还有没有东西在动"决定下一帧的间隔
+                UpdateProgress();
+                UpdateIdleActs();
+                UpdateWalk();
+                UpdateSparkle();
+                UpdateFullscreen();
+                UpdateBlink();
+            };
+            modRender = delegate
+            {
+                UpdateFrame();
+                UpdateFlip();
+                UpdateTransforms();
+                if (state == St.Crying && sootheSeconds > 1.4)
+                {
+                    sootheSeconds = 0;
+                    SetState(St.AskHug, 0);
+                    Say(Lines.Pick(rnd, Lines.AskHug), 8.0);
+                    SetImage("asking_hug");
+                    hugButton.Visibility = Visibility.Visible;
+                }
+            };
+            modParticles = delegate
+            {
+                FaultIfInjected();      // 仅 debug.flag=fault 时才抛
+                UpdateParticles();
+                if (particles.Count > particlesPeak) particlesPeak = particles.Count;
+            };
+            modText = delegate
+            {
+                UpdateBubble();
+                UpdateChatter();
+            };
+            modBars = delegate
+            {
+                UpdateAffBar();
+                UpdateStudyBar();
+            };
         }
 
         private void UpdateStudyBar()

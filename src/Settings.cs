@@ -40,7 +40,19 @@ namespace XiaoxiaoZhuochong
         {
             Settings s = new Settings();
             if (!File.Exists(path)) return s;
-            foreach (string raw in File.ReadAllLines(path))
+
+            // 配置被占用/读不了时不硬崩：退避重试两次，仍失败就把坏文件改名留档、用默认值继续。
+            // 配置文件坏了不该让桌宠起不来。
+            string[] lines;
+            try { lines = ReadLinesRetry(path); }
+            catch (Exception ex)
+            {
+                try { File.Move(path, path + ".bad"); } catch { }
+                PetWindow.Log("settings load fail: " + ex.Message + " -> 已隔离为 settings.ini.bad");
+                return s;
+            }
+
+            foreach (string raw in lines)
             {
                 string line = raw.Trim();
                 if (line.Length == 0 || line.StartsWith("#") || line.StartsWith("[")) continue;
@@ -68,6 +80,21 @@ namespace XiaoxiaoZhuochong
                 catch { }
             }
             return s;
+        }
+
+        private static string[] ReadLinesRetry(string path)
+        {
+            const int attempts = 3;
+            for (int i = 0; i < attempts; i++)
+            {
+                try { return File.ReadAllLines(path); }
+                catch (IOException)
+                {
+                    if (i == attempts - 1) throw;
+                    System.Threading.Thread.Sleep(40 * (i + 1));
+                }
+            }
+            return new string[0];
         }
 
         public void Save(string path)

@@ -72,6 +72,41 @@ namespace XiaoxiaoZhuochong
             lock (logGate) FlushLogLocked();
         }
 
+        // 同一类问题一秒内只记一条：异常风暴时不能把磁盘写爆，也不能把日志刷成一片重复
+        private static readonly Dictionary<string, DateTime> logLastAt = new Dictionary<string, DateTime>();
+
+        internal static void LogThrottled(string key, string text, double seconds)
+        {
+            if (!DebugOn) return;
+            DateTime t = DateTime.Now;
+            DateTime last;
+            if (logLastAt.TryGetValue(key, out last) && (t - last).TotalSeconds < seconds) return;
+            logLastAt[key] = t;
+            Log(text);
+        }
+
+        // 本地文件也可能被占用（杀软扫描、同步盘）：读失败短暂退避后重试两次。
+        // 只重试"可恢复"的错误，不做无限重试，避免把启动拖死。
+        internal static string[] ReadAllLinesRetry(string path)
+        {
+            const int attempts = 3;
+            for (int i = 0; i < attempts; i++)
+            {
+                try { return File.ReadAllLines(path); }
+                catch (IOException)
+                {
+                    if (i == attempts - 1) throw;
+                    Thread.Sleep(40 * (i + 1));
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    if (i == attempts - 1) throw;
+                    Thread.Sleep(40 * (i + 1));
+                }
+            }
+            return new string[0];
+        }
+
         // ------------------------------------------------------------ 配置（防抖合并写）
         // 滚轮改大小、连续点菜单时，400ms 内的多次改动只落盘一次
         private void SaveCfg()
