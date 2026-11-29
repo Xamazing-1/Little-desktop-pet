@@ -32,6 +32,10 @@ namespace XiaoxiaoZhuochong
         private double tickCostMsEma = -1.0;
         private double tickCostMsMax;
         private int particlesPeak;
+        // 可观测性：交互侧同步推帧次数、状态切换次数，每分钟随 metrics 打一行。
+        // 推帧次数 / 分钟 应该在几十的量级，突然几百说明有地方在 tick 之外反复刷新布局。
+        private int framePushes;
+        private int actionsTotal;
         private DateTime nextMetricsAt = DateTime.MinValue;
         private bool faultMode;
 
@@ -140,6 +144,7 @@ namespace XiaoxiaoZhuochong
             Log("metrics mem=" + mem + "MB tickAvg=" + (tickCostMsEma < 0 ? 0 : tickCostMsEma).ToString("0.00")
                 + "ms tickMax=" + tickCostMsMax.ToString("0.00") + "ms particlesPeak=" + particlesPeak
                 + " frames=" + frames.Count
+                + " pushes=" + framePushes + " actions=" + actionsTotal
                 + " hunger=" + HungerNow().ToString("0.0")
                 + " errors=" + errorTotal + " degraded=" + degraded);
         }

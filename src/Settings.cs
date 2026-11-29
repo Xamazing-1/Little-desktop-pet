@@ -1,29 +1,22 @@
-// 小小桌宠 · 桌面宠物主程序
+﻿// 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
 
+// 配置读写：settings.ini 的解析与落盘。
+// 刻意不引用任何 WPF 命名空间——src\tests 的测试项目只编译 Settings.cs + Logic.cs + Lines.cs，
+// 没有 /r WPF 也能过；日志通过 LogSink 委托交给 PetWindow，不直接依赖窗口类型。
+
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Threading;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Effects;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
-using Microsoft.Win32;
-using WF = System.Windows.Forms;
-using SD = System.Drawing;
 
 namespace XiaoxiaoZhuochong
 {
     internal sealed class Settings
     {
+        // 日志出口，由 Program.Main 注入 PetWindow.Log。为 null 时静默（测试环境就是这样）。
+        internal static Action<string> LogSink = null;
+
         public double Scale = 1.0;
         public double X = double.NaN;
         public double Y = double.NaN;
@@ -48,7 +41,7 @@ namespace XiaoxiaoZhuochong
             catch (Exception ex)
             {
                 try { File.Move(path, path + ".bad"); } catch { }
-                PetWindow.Log("settings load fail: " + ex.Message + " -> 已隔离为 settings.ini.bad");
+                if (LogSink != null) LogSink("settings load fail: " + ex.Message + " -> 已隔离为 settings.ini.bad");
                 return s;
             }
 

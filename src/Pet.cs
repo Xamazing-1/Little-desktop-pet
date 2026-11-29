@@ -61,10 +61,7 @@ namespace XiaoxiaoZhuochong
             "walk_19", "walk_20", "walk_21", "walk_22", "walk_23", "walk_24", "walk_25", "walk_26", "walk_27"
         };
 
-        // 源视频 24fps，一帧 41.67ms，27 帧一圈 1125ms。
-        // 这个速度下每帧脚底正好往后挪 5.9px（半个身位的一倍），和素材里支撑脚的位移一致，不打滑。
-        private const double WALK_FRAME_MS = 41.67;
-        private const long WALK_TOTAL_MS = 1125;
+        // 走路的帧率/时长常量在 PetLogic.WalkFrameMs / WalkTotalMs（那边有单元测试）
 
         // 抱小狐狸的动作序列：12 帧（胸前沿弧线举到脸边，中间 10 帧过渡）
         private static readonly string[] ToyFrames = new string[]
@@ -73,11 +70,7 @@ namespace XiaoxiaoZhuochong
             "toy_6", "toy_7", "toy_8", "toy_9", "toy_10", "toy_b"
         };
 
-        // 抱小狐狸每一段的停留时长（ms）：按相邻帧实际位移量分配，位移大的一段短、位移小的一段长
-        private static readonly int[] ToyStepMs = new int[]
-        {
-            201, 143, 241, 187, 197, 213, 259, 223, 232, 245, 161
-        };
+        // 抱小狐狸每段停留时长放在 PetLogic.ToyStepMs（带累计表与二分查帧，见 Logic.cs）
 
         private double frameAspect = 0.603;   // 帧画布宽高比，启动时按 idle 帧实际尺寸修正
 
@@ -189,9 +182,7 @@ private double hungerBase = 22.0;
         private DateTime lastTouch = DateTime.Now;
 
         // 好感度
-        private const double AffMax = 200.0;
-        private const double AffLow = 50.0;      // 低于此值进入抗拒期
-        private const double AffHigh = 100.0;    // 超过此值解锁全部状态
+        // 好感档位阈值在 PetLogic.AffLow / AffHigh（见 Logic.cs，带单元测试）
         private DateTime resistShowUntil = DateTime.MinValue;
         private DateTime nextResistShow = DateTime.MinValue;
         private bool resistDragSaid;
@@ -588,6 +579,7 @@ private double hungerBase = 22.0;
         private void PushFrameNow()
         {
             if (inTick || !IsVisible || charImage == null) return;
+            framePushes++;
             long t0 = DebugOn ? clock.ElapsedTicks : 0;
             try
             {
@@ -657,6 +649,13 @@ private double hungerBase = 22.0;
                 if (costMs > tickCostMsMax) tickCostMsMax = costMs;
             }
             inTick = false;
+
+            // 慢帧留证据：超过 16ms（约一帧 60Hz 的预算）记一条，带状态名，方便事后翻日志找规律。
+            // 用 LogThrottled 限流到每 0.5 秒最多一条，避免卡顿时日志自己把磁盘写满。
+            if (tickSamples >= 10 && costMs > 16.0)
+                LogThrottled("slowtick", "slow tick " + costMs.ToString("0.0") + "ms state=" + state
+                    + " frames=" + frames.Count + " particles=" + particlesPeak, 0.5);
+
             ReportMetrics();
         }
 
@@ -772,7 +771,7 @@ private double hungerBase = 22.0;
 
             // 宽度、文字、配色只在值真的变了才写。以前三段每帧都赋值，WPF 会认为
             // "进度条变了"并重画整条，25fps 不停歇，是待机时最大的 CPU 开销
-            double ratio = Math.Max(0.0, Math.Min(1.0, cfg.Affection / AffMax));
+            double ratio = Math.Max(0.0, Math.Min(1.0, cfg.Affection / PetLogic.AffMax));
             double fillW = Math.Max(6.0, (AFF_BAR_W - 12.0) * ratio);
             if (affShownW < 0 || Math.Abs(fillW - affShownW) > 0.4)
             {

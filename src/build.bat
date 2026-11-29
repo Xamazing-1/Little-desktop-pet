@@ -1,5 +1,6 @@
 @echo off
 rem 小小桌宠 · 重新编译脚本（只用到系统自带的 .NET Framework 4.8 编译器，无需装 SDK）
+rem 单元测试另外跑：pwsh -NoProfile -File "%~dp0tests\run_tests.ps1"
 chcp 65001 >nul
 setlocal
 
@@ -14,6 +15,7 @@ if not exist "%CSC%" (
   exit /b 1
 )
 
+rem 用通配符收全部 .cs：以前这里手写文件列表，加了 Pet.Guard.cs / Logic.cs 忘了补，脚本就编不过
 "%CSC%" /nologo /noconfig /target:winexe /platform:x64 /optimize+ /codepage:65001 ^
  /out:"%ROOT%\小小桌宠.exe" ^
  /win32icon:"%ROOT%\assets\tray.ico" ^
@@ -26,19 +28,7 @@ if not exist "%CSC%" (
  /r:"%WPF%\WindowsBase.dll" ^
  /r:"%WPF%\PresentationCore.dll" ^
  /r:"%WPF%\PresentationFramework.dll" ^
- "%ROOT%\src\Program.cs" ^
- "%ROOT%\src\Enums.cs" ^
- "%ROOT%\src\Settings.cs" ^
- "%ROOT%\src\Lines.cs" ^
- "%ROOT%\src\Desk.cs" ^
- "%ROOT%\src\Pet.cs" ^
- "%ROOT%\src\Pet.State.cs" ^
- "%ROOT%\src\Pet.Motion.cs" ^
- "%ROOT%\src\Pet.Render.cs" ^
- "%ROOT%\src\Pet.Particles.cs" ^
- "%ROOT%\src\Pet.Text.cs" ^
- "%ROOT%\src\Pet.Ui.cs" ^
- "%ROOT%\src\Pet.Storage.cs"
+ "%ROOT%\src\*.cs"
 
 if errorlevel 1 (
   echo.

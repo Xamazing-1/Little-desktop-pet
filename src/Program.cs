@@ -36,6 +36,9 @@ namespace XiaoxiaoZhuochong
                 return;
             }
 
+            // Settings 不直接引用窗口类型（这样测试项目不带 WPF 也能编译），日志出口在这里接上
+            Settings.LogSink = PetWindow.Log;
+
             // 三层兜底：UI 线程异常（标 Handled 不让它直接崩，但要留记录）、
             // 后台线程异常、未被观察的 Task 异常
             AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)

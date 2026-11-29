@@ -282,7 +282,7 @@ namespace XiaoxiaoZhuochong
 
         private void ApplyScale(double scale, bool keepAnchor)
         {
-            double s = Math.Max(0.7, Math.Min(1.6, scale));
+            double s = PetLogic.ClampScale(scale);
             double prevW = Width;
             double prevH = Height;
             cfg.Scale = s;

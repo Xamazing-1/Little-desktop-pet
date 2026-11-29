@@ -25,38 +25,7 @@ namespace XiaoxiaoZhuochong
 {
     internal sealed partial class PetWindow
     {
-        // 小狐狸单程总时长：启动时算一次
-        private static readonly long ToyTotalMs = SumToy();
-        // 累计时间轴：ToyCum[i] = 第 i 帧的起始毫秒。找帧从"每帧线性累加 11 段"变成二分查表。
-        private static readonly long[] ToyCum = CumToy();
-
-        private static long SumToy()
-        {
-            long s = 0;
-            for (int i = 0; i < ToyStepMs.Length; i++) s += ToyStepMs[i];
-            return s;
-        }
-
-        private static long[] CumToy()
-        {
-            long[] c = new long[ToyStepMs.Length];
-            long acc = 0;
-            for (int i = 0; i < ToyStepMs.Length; i++) { c[i] = acc; acc += ToyStepMs[i]; }
-            return c;
-        }
-
-        /// <summary>pt 落在哪一帧：累计表上二分，最多 4 次比较（原来每帧最多 11 次加法 + 分支）。</summary>
-        private static int ToyIndexAt(long pt)
-        {
-            int lo = 0, hi = ToyStepMs.Length - 1;
-            while (lo < hi)
-            {
-                int mid = (lo + hi + 1) >> 1;
-                if (ToyCum[mid] <= pt) lo = mid; else hi = mid - 1;
-            }
-            return lo;
-        }
-
+        // 小狐狸单程总时长、累计表、二分查帧都在 PetLogic（Logic.cs，带单元测试）
         // 帧解码宽度：源图 896×1485，但屏幕上最大也就 1.6 倍缩放后再乘 DPI 那么宽
         // （150% DPI 下约 390 物理像素）。按原图解码每帧要 1~5MB，59 帧白占几百 MB；
         // 这里按"最大显示尺寸"解码，正好 1:1 命中像素，再大的分辨率在屏幕上也看不出来。
@@ -259,19 +228,16 @@ namespace XiaoxiaoZhuochong
                         // 抱小狐狸：12 帧来回循环。每段时长按相邻帧位移量分配（跨度大的段走得快、跨度小的段走得慢），
                         // 整体节奏均匀，单程约 2.3 秒，比原先每帧 150ms 明显慢一些
                         long el2 = (long)(now - stateStart).TotalMilliseconds;
-                        long per = ToyTotalMs;                     // 预计算，不再每帧求和
+                        long per = PetLogic.ToyTotalMs;                     // 预计算，不再每帧求和
                         long pt = el2 % (per * 2);
                         if (pt >= per) pt = per * 2 - pt;   // 往返
-                        return ToyFrames[ToyIndexAt(pt)];
+                        return ToyFrames[PetLogic.ToyIndexAt(pt)];
                     }
                 case St.Walk:
                     {
                         // 走路：27 帧按源视频 24fps 原速播放（每帧 41.67ms），循环闭合。
                         // 相位用 walkPhaseMs（按播放速率累加），起步/收尾减速时步频跟着变慢，脚不打滑
-                        int idx = (int)((walkPhaseMs % WALK_TOTAL_MS) / WALK_FRAME_MS);
-                        if (idx < 0) idx = 0;
-                        if (idx >= WalkFrames.Length) idx = WalkFrames.Length - 1;
-                        return WalkFrames[idx];
+                        return WalkFrames[PetLogic.WalkFrameIndex(walkPhaseMs)];
                     }
                 default:
                     if (tier == 0) return "resist_a";       // 抗拒期：扣着盆抱臂，赖在原地

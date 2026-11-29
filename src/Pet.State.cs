@@ -43,7 +43,11 @@ namespace XiaoxiaoZhuochong
         private void SetState(St s, double seconds)
         {
             St prev = state;
-            if (s != state) Log("state " + state + " -> " + s + (seconds > 0 ? " (" + seconds + "s)" : ""));
+            if (s != state)
+            {
+                actionsTotal++;
+                Log("state " + state + " -> " + s + (seconds > 0 ? " (" + seconds + "s)" : ""));
+            }
             state = s;
             stateStart = now;
             timeLimited = seconds > 0;
@@ -213,7 +217,7 @@ namespace XiaoxiaoZhuochong
 
         private void FinishFeed()
         {
-            hungerBase = Math.Max(0.0, HungerNow() - HungerPerMeal);   // 一顿饭抵掉 45 点，重新起算
+            hungerBase = PetLogic.HungerAfterMeal(HungerNow());   // 一顿饭抵掉 45 点，重新起算
             lastFeed = now;
             AddAffection(5.0);            // 喂一顿 +5
             lastTouch = now;
@@ -239,7 +243,7 @@ namespace XiaoxiaoZhuochong
                 return;
             }
             // 以前存进配置的是夹取后的值，算总时长却用原始 minutes，两边可能对不上（传 0 会当场结束）
-            int m = Math.Max(1, Math.Min(120, minutes));
+            int m = PetLogic.ClampStudyMinutes(minutes);
             cfg.StudyMinutes = m;
             SaveCfg();
             lastTouch = now;
@@ -311,17 +315,10 @@ namespace XiaoxiaoZhuochong
             if (now - lastPinch > TimeSpan.FromSeconds(26)) pinchCount = 0;
         }
 
-        // 饥饿模型参数：想调"多久开始喊饿"只改这三个数
-        private const double HungerGraceSeconds = 95.0;   // 刚吃完的宽限期内不涨
-        private const double HungerPerSecond = 0.55;      // 宽限期过后每秒涨多少（100 封顶）
-        private const double HungerPerMeal = 45.0;        // 一顿饭抵掉多少
-
-        /// <summary>当前饥饿度（0~100）。不逐帧累加：按"离上次喂饭过了多久"直接算。</summary>
+        // 饥饿模型（宽限期 / 每秒涨幅 / 一顿饭抵多少）在 PetLogic，单元测试覆盖了边界值
         private double HungerNow()
         {
-            double seconds = (now - lastFeed).TotalSeconds - HungerGraceSeconds;
-            if (seconds <= 0) return hungerBase;
-            return Math.Min(100.0, hungerBase + seconds * HungerPerSecond);
+            return PetLogic.HungerAt(now, lastFeed, hungerBase);
         }
 
         private void UpdateProgress()
@@ -405,8 +402,7 @@ namespace XiaoxiaoZhuochong
         {
             if (affTierCache < 0)
             {
-                double a = cfg.Affection;
-                affTierCache = a < AffLow ? 0 : (a <= AffHigh ? 1 : 2);
+                affTierCache = PetLogic.TierOf(cfg.Affection);
             }
             return affTierCache;
         }
@@ -414,7 +410,7 @@ namespace XiaoxiaoZhuochong
         private void AddAffection(double d)
         {
             int before = AffTier();
-            cfg.Affection = Math.Max(0.0, Math.Min(AffMax, cfg.Affection + d));
+            cfg.Affection = Math.Max(0.0, Math.Min(PetLogic.AffMax, cfg.Affection + d));
             affTierCache = -1;                     // 缓存在这里失效，下一句 AffTier() 重新算
             int after = AffTier();
             if (before != after)
