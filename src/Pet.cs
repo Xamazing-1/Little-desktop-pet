@@ -376,10 +376,23 @@ namespace XiaoxiaoZhuochong
 
         public const int MONITOR_DEFAULTTONEAREST = 2;
 
+        // 前台窗口很少变：记住上一次的窗口句柄和判定结果，
+        // 同一个小窗连续检查时直接返回，省掉每次的 GetClassName / GetWindowRect
+        private static IntPtr lastFg;
+        private static bool lastFgFull;
+
         /// <summary>前台窗口是否铺满了它所在的整块屏幕（含任务栏区域）。</summary>
         public static bool IsForegroundFullscreen(IntPtr self)
         {
             IntPtr fg = GetForegroundWindow();
+            if (fg == lastFg) return lastFgFull;
+            lastFg = fg;
+            lastFgFull = ComputeFullscreen(fg, self);
+            return lastFgFull;
+        }
+
+        private static bool ComputeFullscreen(IntPtr fg, IntPtr self)
+        {
             if (fg == IntPtr.Zero || fg == self) return false;
 
             char[] cls = new char[64];
@@ -609,6 +622,16 @@ namespace XiaoxiaoZhuochong
             201, 143, 241, 187, 197, 213, 259, 223, 232, 245, 161
         };
 
+        // 单程总时长：原来每帧都用循环把 11 个数加一遍，现在启动时算一次
+        private static readonly long ToyTotalMs = SumToy();
+
+        private static long SumToy()
+        {
+            long s = 0;
+            for (int i = 0; i < ToyStepMs.Length; i++) s += ToyStepMs[i];
+            return s;
+        }
+
         private double frameAspect = 0.603;   // 帧画布宽高比，启动时按 idle 帧实际尺寸修正
 
         private Settings cfg = new Settings();
@@ -651,6 +674,63 @@ namespace XiaoxiaoZhuochong
         // 行走帧的侧身天然比正面矮（1335 对 1480），画面上要跟待机一样高：
         // 只把行走帧的显示框按 1480/1335 放大约 11%，她的身高就不随走路变化了
         private const double WALK_ZOOM = 1.1086;
+
+        // ---- 预建并冻结的画刷 / 字体 / 字表（性能优化）
+        // 原来好感度条每 40ms 都 new 一个 LinearGradientBrush 赋给 Background，等于每帧告诉 WPF
+        // "背景变了"，整条进度条跟着重绘，25fps 白烧 CPU；现在只在档位切换时换一次静态引用。
+        // 粒子同理：每颗爱心/星光都新建 Brush、FontFamily，现在共用这几个冻结对象。
+        private static readonly Brush AffFillLow = FrozenGrad(158, 182, 199, 121, 143, 159);
+        private static readonly Brush AffFillMid = FrozenGrad(245, 167, 184, 238, 123, 150);
+        private static readonly Brush AffFillHigh = FrozenGrad(255, 150, 176, 240, 82, 124);
+        private static readonly Brush AffHeartLow = FrozenSolid(139, 164, 182);
+        private static readonly Brush AffHeartMid = FrozenSolid(238, 108, 138);
+        private static readonly Brush AffHeartHigh = FrozenSolid(232, 62, 106);
+        private static readonly Brush StudyFillRun = FrozenGrad(246, 208, 138, 233, 168, 84);
+        private static readonly Brush StudyFillPause = FrozenGrad(222, 205, 182, 190, 168, 140);
+        private static readonly Brush HeartBrush = FrozenSolidA(235, 226, 118, 148);
+        private static readonly Brush MarkBrush = FrozenSolidA(240, 92, 78, 62);
+        private static readonly Brush SparkleBrush = FrozenSolidA(225, 255, 247, 220);
+        private static readonly FontFamily SymbolFont = new FontFamily("Segoe UI Symbol");
+        private static readonly FontFamily SymbolFont2 = new FontFamily("Segoe UI Symbol, Microsoft YaHei UI");
+        private static readonly FontFamily MarkFont = new FontFamily("Microsoft YaHei UI, Microsoft YaHei");
+        private static readonly string[] SparkleGlyph = new string[] { "✧", "✦", "·" };
+
+        private static Brush FrozenGrad(byte r1, byte g1, byte b1, byte r2, byte g2, byte b2)
+        {
+            LinearGradientBrush b = new LinearGradientBrush(Color.FromRgb(r1, g1, b1), Color.FromRgb(r2, g2, b2), 0);
+            b.Freeze();
+            return b;
+        }
+
+        private static Brush FrozenSolid(byte r, byte g, byte bl)
+        {
+            SolidColorBrush sb = new SolidColorBrush(Color.FromRgb(r, g, bl));
+            sb.Freeze();
+            return sb;
+        }
+
+        private static Brush FrozenSolidA(byte a, byte r, byte g, byte bl)
+        {
+            SolidColorBrush sb = new SolidColorBrush(Color.FromArgb(a, r, g, bl));
+            sb.Freeze();
+            return sb;
+        }
+
+        // 进度条/时间条的"脏值"缓存：值没变就一个属性都不写，避免无谓的布局与重绘
+        private int affShownTier = -1;
+        private int affShownVal = -1;
+        private double affShownW = -1.0;
+        private int studyShownSec = -1;
+        private double studyShownW = -1.0;
+        private bool studyShownPaused;
+        private double lastTy = double.NaN;
+        private double lastRot = double.NaN;
+        private IntPtr hwndCache = IntPtr.Zero;
+
+        // 粒子的对象池：爱心/标记/星光反复生成，元素和文字对象直接复用，不再每颗 new 一套
+        private readonly Stack<TextBlock> txtPool = new Stack<TextBlock>();
+        private readonly Stack<System.Windows.Controls.Image> imgPool = new Stack<System.Windows.Controls.Image>();
+
         private int pinchCount;
         private DateTime lastPinch = DateTime.MinValue;
         private DateTime pinchCooldown = DateTime.MinValue;
@@ -727,6 +807,9 @@ namespace XiaoxiaoZhuochong
         private sealed class Particle
         {
             public FrameworkElement El;
+            public TranslateTransform Tt;     // 用变换搬运，而不是每帧改 Canvas.Left/Top（后者会触发布局）
+            public double Ox;                 // 生成时的画布坐标，变换量 = 当前 - 原点
+            public double Oy;
             public double X;
             public double Y;
             public double Vx;
@@ -794,6 +877,7 @@ namespace XiaoxiaoZhuochong
             Loaded += OnLoaded;
             Closing += OnClosing;
             Closed += delegate { System.Windows.Application.Current.Shutdown(); };
+            StateChanged += delegate { SyncTimerInterval(); };
             MouseRightButtonUp += delegate { ShowMenuAtCursor(); };
             MouseWheel += OnWheel;
 
@@ -830,20 +914,56 @@ namespace XiaoxiaoZhuochong
             smileUntil = DateTime.MinValue;
         }
 
+        // 帧解码宽度：源图 896×1485，但屏幕上最大也就 1.6 倍缩放后再乘 DPI 那么宽
+        // （150% DPI 下约 390 物理像素）。按原图解码每帧要 1~5MB，59 帧白占几百 MB；
+        // 这里按"最大显示尺寸"解码，正好 1:1 命中像素，再大的分辨率在屏幕上也看不出来。
+        private static int FrameDecodeWidth()
+        {
+            double dpi = 1.0;
+            try
+            {
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
+                    dpi = g.DpiX / 96.0;
+            }
+            catch { }
+            if (dpi <= 0.1 || dpi > 4.0) dpi = 1.0;
+            double maxCharW = BASE_HEIGHT * 1.6 * 0.605;      // 最大缩放（1.6 倍）下的角色宽度（DIP）
+            int w = (int)Math.Ceiling(maxCharW * dpi);        // 换算成物理像素
+            if (w < 360) w = 360;
+            if (w > 896) w = 896;
+            return w;
+        }
+
         private void LoadFrames()
         {
-            foreach (string name in FrameNames)
+            int decodeW = FrameDecodeWidth();
+            string[] names = FrameNames;
+            BitmapImage[] imgs = new BitmapImage[names.Length];
+
+            // 59 张 PNG 约 44MB，串行解码要等一两秒；各自独立、解码后 Freeze，直接并行
+            System.Threading.Tasks.Parallel.For(0, names.Length, i =>
             {
-                string path = Path.Combine(FrameDir, name + ".png");
-                if (!File.Exists(path)) continue;
-                BitmapImage bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.UriSource = new Uri(path);
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.EndInit();
-                bmp.Freeze();
-                frames[name] = bmp;
+                string path = Path.Combine(FrameDir, names[i] + ".png");
+                if (!File.Exists(path)) return;
+                try
+                {
+                    BitmapImage bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = new Uri(path);
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    if (decodeW < 896) bmp.DecodePixelWidth = decodeW;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    imgs[i] = bmp;
+                }
+                catch { }
+            });
+
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (imgs[i] != null) frames[names[i]] = imgs[i];
             }
+            Log("decodeW=" + decodeW + " loaded=" + frames.Count + " px=" + (frames.ContainsKey("idle") ? frames["idle"].PixelWidth + "x" + frames["idle"].PixelHeight : "?") + " ms=" + clock.ElapsedMilliseconds);
             if (!frames.ContainsKey("idle"))
             {
                 throw new FileNotFoundException("找不到角色素材，请确认 assets\\body_v1\\idle.png 存在。", "idle.png");
@@ -1138,8 +1258,7 @@ namespace XiaoxiaoZhuochong
             studyFill = new Border();
             studyFill.Height = 9;
             studyFill.CornerRadius = new CornerRadius(4.5);
-            studyFill.Background = new LinearGradientBrush(
-                Color.FromRgb(246, 208, 138), Color.FromRgb(233, 168, 84), 0);
+            studyFill.Background = StudyFillRun;
             Canvas.SetLeft(studyFill, 6);
             Canvas.SetTop(studyFill, 5);
             studyBar.Children.Add(studyFill);
@@ -1455,12 +1574,7 @@ namespace XiaoxiaoZhuochong
             // 都不是 40 的整数倍，帧与帧的间隔只能凑成 80/120ms 之类，忽长忽短；
             // 窗口位置也跟着 40ms 一跳一跳。走路时把刷新改成 21.5ms（86 和 43 都是它的整数倍），
             // 每帧停留时长精确、位移也细到 1 个 DIP 左右。不走的时候仍是 40ms，不多吃 CPU
-            if (timer != null)
-            {
-                // 走路时每帧 41.67ms = 2 个 20.83ms；位置每 1.8 DIP 挪一次，看不出整像素跳格
-                TimeSpan want = TimeSpan.FromMilliseconds(s == St.Walk ? 20.83 : 40);
-                if (timer.Interval != want) timer.Interval = want;
-            }
+            SyncTimerInterval();
             if (s == St.Walk)
             {
                 walkPhaseMs = 0;
@@ -1663,13 +1777,48 @@ namespace XiaoxiaoZhuochong
 
         // -------------------------------------------------------- 每帧
 
+        // 定时器频率按"现在有没有事要动"来定，而不是一直 25fps：
+        //   走路 20.83ms（每帧 41.67ms 拆两刷，位置细到 1 DIP）
+        //   有粒子/气泡/条在淡入淡出 40ms
+        //   完全静止（待机、没粒子、气泡收起）100ms —— 这一档占了绝大部分时间
+        //   收进托盘 500ms（Tick 里还会直接 return，等于只剩心跳）
+        private void SyncTimerInterval()
+        {
+            if (timer == null) return;
+            TimeSpan want;
+            if (!IsVisible || WindowState == WindowState.Minimized) want = TimeSpan.FromMilliseconds(500);
+            else if (state == St.Walk) want = TimeSpan.FromMilliseconds(20.83);
+            else if (IsCalm()) want = TimeSpan.FromMilliseconds(100);
+            else want = TimeSpan.FromMilliseconds(40);
+            if (timer.Interval != want) timer.Interval = want;
+        }
+
+        // 真的没什么在动：这时不需要 25fps，眨眼延迟 60ms 也看不出来
+        private bool IsCalm()
+        {
+            if (state != St.Idle || dragging) return false;
+            if (particles.Count > 0) return false;
+            if (bubbleAlpha > 0.004 || hugButton.Opacity > 0.004) return false;
+            if (affBar != null && affBar.Opacity < 0.995) return false;
+            if (studyBar != null && studyBar.Opacity > 0.005) return false;
+            return true;
+        }
+
         private void Tick(object sender, EventArgs e)
         {
+            // 收进托盘 / 被 Win+D 最小化时不推进任何动画：直接返回，CPU 降到 0。
+            // （以前这里照样 25fps 跑完整套 UI 计算，只是画不出来，纯浪费）
+            long ticksNow = clock.ElapsedTicks;
+            if (!IsVisible || WindowState == WindowState.Minimized)
+            {
+                lastClockTicks = ticksNow;
+                return;
+            }
+
             // dt 用高精度计时器算，不用 DateTime.Now：系统时钟只有 ~15.6ms 的粒度，
             // 刷新提到 21.5ms 之后两次 Tick 常常读到同一个时刻（dt=0），会被下面的兜底值 0.033 顶掉，
             // 位置就被多推进一大截——走路会比设定的速度还快 7 成
             now = DateTime.Now;
-            long ticksNow = clock.ElapsedTicks;
             if (lastClockTicks > 0)
                 dt = (ticksNow - lastClockTicks) / (double)Stopwatch.Frequency;
             lastClockTicks = ticksNow;
@@ -1708,6 +1857,7 @@ namespace XiaoxiaoZhuochong
             UpdateChatter();
             UpdateAffBar();
             UpdateStudyBar();
+            SyncTimerInterval();     // 按"这一帧之后还有没有东西在动"决定下一帧的间隔
         }
 
         private void UpdateStats()
@@ -1830,8 +1980,7 @@ namespace XiaoxiaoZhuochong
                         // 抱小狐狸：12 帧来回循环。每段时长按相邻帧位移量分配（跨度大的段走得快、跨度小的段走得慢），
                         // 整体节奏均匀，单程约 2.3 秒，比原先每帧 150ms 明显慢一些
                         long el2 = (long)(now - stateStart).TotalMilliseconds;
-                        long per = 0;
-                        for (int i2 = 0; i2 < ToyStepMs.Length; i2++) per += ToyStepMs[i2];
+                        long per = ToyTotalMs;                     // 预计算，不再每帧求和
                         long pt = el2 % (per * 2);
                         if (pt >= per) pt = per * 2 - pt;   // 往返
                         int idx2 = 0;
@@ -2012,43 +2161,81 @@ namespace XiaoxiaoZhuochong
             bool show = state == St.Study && IsVisible;
             if (show)
             {
+                // 暂停时的配色只在切换那一刻换，别每帧 new 一个渐变刷
+                if (studyPaused != studyShownPaused)
+                {
+                    studyShownPaused = studyPaused;
+                    studyFill.Background = studyPaused ? StudyFillPause : StudyFillRun;
+                }
+
                 double ratio = studyTotal > 0 ? Math.Max(0.0, Math.Min(1.0, studyLeft / studyTotal)) : 0.0;
-                double inner = AFF_BAR_W - 12.0;
-                double fw = Math.Max(4.0, inner * ratio);
-                studyFill.Width = fw;
-                Canvas.SetLeft(studyIcon, 5 + fw - 8);
-                Canvas.SetTop(studyIcon, -1);
+                double fw = Math.Max(4.0, (AFF_BAR_W - 12.0) * ratio);
+                if (studyShownW < 0 || Math.Abs(fw - studyShownW) > 0.4)
+                {
+                    studyShownW = fw;
+                    studyFill.Width = fw;
+                    Canvas.SetLeft(studyIcon, 5 + fw - 8);
+                    Canvas.SetTop(studyIcon, -1);
+                }
+
                 int left = (int)Math.Round(studyLeft);
-                studyLabel.Text = "看书 " + (left / 60) + ":" + (left % 60).ToString("00");
-                studyFill.Background = studyPaused
-                    ? new LinearGradientBrush(Color.FromRgb(222, 205, 182), Color.FromRgb(190, 168, 140), 0)
-                    : new LinearGradientBrush(Color.FromRgb(246, 208, 138), Color.FromRgb(233, 168, 84), 0);
+                if (left != studyShownSec)
+                {
+                    studyShownSec = left;
+                    studyLabel.Text = "看书 " + (left / 60) + ":" + (left % 60).ToString("00");
+                }
             }
-            double want = (show && bubbleAlpha <= 0.35) ? 1.0 : 0.0;
-            studyBar.Opacity += (want - studyBar.Opacity) * Math.Min(1.0, dt * 6.0);
+            FadeCanvas(studyBar, (show && bubbleAlpha <= 0.35) ? 1.0 : 0.0, 6.0);
         }
 
 
         private void UpdateAffBar()
         {
             if (affBar == null) return;
+
+            // 宽度、文字、配色只在值真的变了才写。以前三段每帧都赋值，WPF 会认为
+            // "进度条变了"并重画整条，25fps 不停歇，是待机时最大的 CPU 开销
             double ratio = Math.Max(0.0, Math.Min(1.0, cfg.Affection / AffMax));
-            double inner = AFF_BAR_W - 12.0;
-            double fillW = Math.Max(6.0, inner * ratio);
-            affFill.Width = fillW;
-            Canvas.SetLeft(affKnob, 5 + fillW - 7.5);
-            Canvas.SetTop(affKnob, 2);
-            affLabel.Text = cfg.Affection.ToString("0") + " / 200";
+            double fillW = Math.Max(6.0, (AFF_BAR_W - 12.0) * ratio);
+            if (affShownW < 0 || Math.Abs(fillW - affShownW) > 0.4)
+            {
+                affShownW = fillW;
+                affFill.Width = fillW;
+                Canvas.SetLeft(affKnob, 5 + fillW - 7.5);
+                Canvas.SetTop(affKnob, 2);
+            }
+
+            int val = (int)Math.Round(cfg.Affection, MidpointRounding.AwayFromZero);
+            if (val != affShownVal)
+            {
+                affShownVal = val;
+                affLabel.Text = val.ToString() + " / 200";
+            }
 
             int tier = AffTier();
-            Color a, b;
-            if (tier == 0) { a = Color.FromRgb(158, 182, 199); b = Color.FromRgb(121, 143, 159); affHeart.Foreground = new SolidColorBrush(Color.FromRgb(139, 164, 182)); }
-            else if (tier == 1) { a = Color.FromRgb(245, 167, 184); b = Color.FromRgb(238, 123, 150); affHeart.Foreground = new SolidColorBrush(Color.FromRgb(238, 108, 138)); }
-            else { a = Color.FromRgb(255, 150, 176); b = Color.FromRgb(240, 82, 124); affHeart.Foreground = new SolidColorBrush(Color.FromRgb(232, 62, 106)); }
-            affFill.Background = new LinearGradientBrush(a, b, 0);
+            if (tier != affShownTier)
+            {
+                affShownTier = tier;
+                if (tier == 0) { affFill.Background = AffFillLow; affHeart.Foreground = AffHeartLow; }
+                else if (tier == 1) { affFill.Background = AffFillMid; affHeart.Foreground = AffHeartMid; }
+                else { affFill.Background = AffFillHigh; affHeart.Foreground = AffHeartHigh; }
+            }
 
-            double want = (bubbleAlpha > 0.35 || !IsVisible) ? 0.0 : 1.0;
-            affBar.Opacity += (want - affBar.Opacity) * Math.Min(1.0, dt * 6.0);
+            FadeCanvas(affBar, (bubbleAlpha > 0.35 || !IsVisible) ? 0.0 : 1.0, 6.0);
+        }
+
+        // 统一透明度缓动：接近目标就一步到位，免得小数点后无穷小的变化逼 WPF 每帧重绘
+        private void FadeCanvas(Canvas el, double target, double speed)
+        {
+            double cur = el.Opacity;
+            double diff = target - cur;
+            if (Math.Abs(diff) < 0.004)
+            {
+                if (cur != target) el.Opacity = target;
+                return;
+            }
+            double next = cur + diff * Math.Min(1.0, dt * speed);
+            el.Opacity = (Math.Abs(target - next) < 0.01) ? target : next;
         }
 
 
@@ -2176,8 +2363,9 @@ namespace XiaoxiaoZhuochong
                 ApplyFlip(false);
             }
             Left = walkPos;
-            if (now >= walkLogAt)
+            if (DebugOn && now >= walkLogAt)
             {
+                // 只有开了调试才拼字符串：以前每 0.5 秒都要 ToString 三次再丢掉
                 walkLogAt = now.AddMilliseconds(500);
                 Log("walk left=" + Left.ToString("0") + " dir=" + walkDir + " f=" + f.ToString("0.00"));
             }
@@ -2216,7 +2404,10 @@ namespace XiaoxiaoZhuochong
 
         private IntPtr Handle()
         {
-            return new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            // 句柄不会变，缓存一次就够：之前全屏检测每 0.7 秒都 new 一个 WindowInteropHelper
+            if (hwndCache == IntPtr.Zero)
+                hwndCache = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            return hwndCache;
         }
 
         // -------------------------------------------------------- 全屏让位
@@ -2282,6 +2473,7 @@ namespace XiaoxiaoZhuochong
             double t = (now - startedAt).TotalSeconds;
             // 呼吸动作已删除：常态不再有胸口起伏、也不再有随呼吸的微缩放与上下浮动，站着就是站着
             double sway = Math.Sin(t * 1.15);
+            int tier = AffTier();          // 一帧只算一次（原来是每处都调一遍）
 
             double bob = 0.0;
             double rot = 0.0;
@@ -2290,7 +2482,7 @@ namespace XiaoxiaoZhuochong
 
             if (state == St.Idle)
             {
-                if (AffTier() == 0 && !dragging)
+                if (tier == 0 && !dragging)
                 {
                     // 顶着盆，站着一拱一拱地闹别扭
                     rot = Math.Sin(t * 1.1) * 2.4;
@@ -2301,7 +2493,7 @@ namespace XiaoxiaoZhuochong
             switch (state)
             {
                 case St.Pet:
-                    if (AffTier() == 0 && dragging)
+                    if (tier == 0 && dragging)
                     {
                         // 死抓着地面，被拽得直晃
                         rot = Math.Sin(t * 13.0) * 2.0;
@@ -2361,27 +2553,56 @@ namespace XiaoxiaoZhuochong
                 hop = -Math.Sin(p * Math.PI) * 5.0;
             }
 
-            translateT.X = 0.0;
-            translateT.Y = bob + hop;
-            rotateT.Angle = rot;
-            scaleT.ScaleX = sx;
-            scaleT.ScaleY = sy;
+            // 只在值真的变了才写：待机（全解锁档）这一帧的 bob/rot 恒为 0，
+            // 以前每 40ms 都往 Transform 里写一次同样的数，现在写完一次就静止
+            double ty = bob + hop;
+            if (double.IsNaN(lastTy) || Math.Abs(ty - lastTy) > 0.01)
+            {
+                lastTy = ty;
+                translateT.X = 0.0;
+                translateT.Y = ty;
+            }
+            if (double.IsNaN(lastRot) || Math.Abs(rot - lastRot) > 0.02)
+            {
+                lastRot = rot;
+                rotateT.Angle = rot;
+            }
+            if (scaleT.ScaleX != sx) scaleT.ScaleX = sx;
+            if (scaleT.ScaleY != sy) scaleT.ScaleY = sy;
 
             // 呼吸动作已删除：不再做胸口缩放，整只也不再有呼吸带来的微缩放/上下浮动
         }
 
         // -------------------------------------------------------- 粒子
 
+        // 粒子元素复用：爱心/标记/星光/云泡反复生成，元素本身从池里取，不再每次 new
+        private TextBlock RentText()
+        {
+            TextBlock tb;
+            if (txtPool.Count > 0) tb = txtPool.Pop();
+            else { tb = new TextBlock(); tb.IsHitTestVisible = false; }
+            return tb;
+        }
+
+        private System.Windows.Controls.Image RentImage()
+        {
+            System.Windows.Controls.Image im;
+            if (imgPool.Count > 0) im = imgPool.Pop();
+            else { im = new System.Windows.Controls.Image(); im.IsHitTestVisible = false; }
+            im.Source = puff;
+            return im;
+        }
+
         private void SpawnHeart(int count)
         {
             for (int i = 0; i < count; i++)
             {
-                TextBlock tb = new TextBlock();
+                TextBlock tb = RentText();
                 tb.Text = rnd.Next(3) == 0 ? "♥" : "♡";
-                tb.FontFamily = new FontFamily("Segoe UI Symbol");
+                tb.FontFamily = SymbolFont;
                 tb.FontSize = 13 + rnd.Next(9);
-                tb.Foreground = new SolidColorBrush(Color.FromArgb(235, 226, 118, 148));
-                tb.IsHitTestVisible = false;
+                tb.FontWeight = FontWeights.Normal;
+                tb.Foreground = HeartBrush;
                 AddParticle(tb, 0.0);
             }
         }
@@ -2390,13 +2611,12 @@ namespace XiaoxiaoZhuochong
         {
             for (int i = 0; i < count; i++)
             {
-                TextBlock tb = new TextBlock();
+                TextBlock tb = RentText();
                 tb.Text = mark;
-                tb.FontFamily = new FontFamily("Microsoft YaHei UI, Microsoft YaHei");
+                tb.FontFamily = MarkFont;
                 tb.FontSize = 18 + rnd.Next(6);
                 tb.FontWeight = FontWeights.Bold;
-                tb.Foreground = new SolidColorBrush(Color.FromArgb(240, 92, 78, 62));
-                tb.IsHitTestVisible = false;
+                tb.Foreground = MarkBrush;
                 AddParticle(tb, 0.55);
             }
         }
@@ -2413,6 +2633,10 @@ namespace XiaoxiaoZhuochong
             p.Vy = 14.0 + rnd.NextDouble() * 18.0;
             p.Life = 1.2 + rnd.NextDouble() * 0.6;
             p.Age = 0;
+            p.Ox = p.X;
+            p.Oy = p.Y;
+            p.Tt = new TranslateTransform(0, 0);
+            tb.RenderTransform = p.Tt;
             Canvas.SetLeft(tb, p.X);
             Canvas.SetTop(tb, p.Y);
             tb.Opacity = 0.95;
@@ -2432,6 +2656,10 @@ namespace XiaoxiaoZhuochong
             p.Life = life;
             p.Age = 0;
             p.G = g;
+            p.Ox = x;
+            p.Oy = y;
+            p.Tt = new TranslateTransform(0, 0);
+            el.RenderTransform = p.Tt;
             el.Opacity = 0.0;
             Canvas.SetLeft(el, x);
             Canvas.SetTop(el, y);
@@ -2455,10 +2683,8 @@ namespace XiaoxiaoZhuochong
             for (int i = 0; i < count; i++)
             {
                 double a = Math.PI * 2.0 * i / count + (rnd.NextDouble() - 0.5) * 0.25;
-                System.Windows.Controls.Image img = new System.Windows.Controls.Image();
-                img.Source = puff;
+                System.Windows.Controls.Image img = RentImage();
                 img.Width = img.Height = 12 + rnd.Next(9);
-                img.IsHitTestVisible = false;
                 double x = cx + Math.Cos(a) * rx - img.Width * 0.5;
                 double y = cy + Math.Sin(a) * ry - img.Height * 0.5;
                 AddParticleEl(img, x, y,
@@ -2469,15 +2695,14 @@ namespace XiaoxiaoZhuochong
 
         // 细小星光
         private void SpawnSparkle(int count)        {
-            string[] glyph = new string[] { "✧", "✦", "·" };
             for (int i = 0; i < count; i++)
             {
-                TextBlock tb = new TextBlock();
-                tb.Text = glyph[rnd.Next(glyph.Length)];
-                tb.FontFamily = new FontFamily("Segoe UI Symbol, Microsoft YaHei UI");
+                TextBlock tb = RentText();
+                tb.Text = SparkleGlyph[rnd.Next(SparkleGlyph.Length)];
+                tb.FontFamily = SymbolFont2;
                 tb.FontSize = 8 + rnd.Next(8);
-                tb.Foreground = new SolidColorBrush(Color.FromArgb(225, 255, 247, 220));
-                tb.IsHitTestVisible = false;
+                tb.FontWeight = FontWeights.Normal;
+                tb.Foreground = SparkleBrush;
                 double x = FxCenterX() - charW * 0.55 + rnd.NextDouble() * charW * 1.1;
                 double y = charSize * 0.12 + rnd.NextDouble() * charSize * 0.62;
                 AddParticleEl(tb, x, y,
@@ -2512,14 +2737,30 @@ namespace XiaoxiaoZhuochong
                 p.X += p.Vx * dt;
                 p.Y -= p.Vy * dt;
                 p.Vy += p.G * dt;
-                Canvas.SetLeft(p.El, p.X);
-                Canvas.SetTop(p.El, p.Y);
+                // 变换替代 Canvas.Left/Top：只重绘、不重新布局，粒子再多也不会触发 arrange
+                p.Tt.X = p.X - p.Ox;
+                p.Tt.Y = p.Y - p.Oy;
                 double fade = 1.0 - p.Age / p.Life;
                 double inRamp = Math.Min(1.0, p.Age * 4.0);
                 p.El.Opacity = Math.Max(0.0, Math.Min(1.0, fade * inRamp));
                 if (p.Age >= p.Life)
                 {
                     fx.Children.Remove(p.El);
+                    TextBlock tb = p.El as TextBlock;
+                    if (tb != null)
+                    {
+                        tb.Text = "";
+                        if (txtPool.Count < 64) txtPool.Push(tb);
+                    }
+                    else
+                    {
+                        System.Windows.Controls.Image im = p.El as System.Windows.Controls.Image;
+                        if (im != null)
+                        {
+                            im.Source = null;
+                            if (imgPool.Count < 64) imgPool.Push(im);
+                        }
+                    }
                     particles.RemoveAt(i);
                 }
             }
@@ -2551,13 +2792,31 @@ namespace XiaoxiaoZhuochong
 
             double target = now < bubbleHideAt ? 1.0 : 0.0;
             bubbleTarget = target;
-            bubbleAlpha += (bubbleTarget - bubbleAlpha) * Math.Min(1.0, dt * 9.0);
-            bubble.Opacity = bubbleAlpha;
-            if (bubbleTail != null) bubbleTail.Opacity = bubbleAlpha;
+            // 缓动到接近目标就直接贴上去：气泡不透明时不再每帧写一次 Opacity
+            double bd = target - bubbleAlpha;
+            if (Math.Abs(bd) > 0.004)
+            {
+                bubbleAlpha += bd * Math.Min(1.0, dt * 9.0);
+                if (Math.Abs(target - bubbleAlpha) < 0.01) bubbleAlpha = target;
+                bubble.Opacity = bubbleAlpha;
+                if (bubbleTail != null) bubbleTail.Opacity = bubbleAlpha;
+            }
+            else if (bubbleAlpha != target)
+            {
+                bubbleAlpha = target;
+                bubble.Opacity = target;
+                if (bubbleTail != null) bubbleTail.Opacity = target;
+            }
 
             double hbTarget = (state == St.AskHug) ? 1.0 : 0.0;
             double cur = hugButton.Opacity;
-            hugButton.Opacity = cur + (hbTarget - cur) * Math.Min(1.0, dt * 5.0);
+            double hd = hbTarget - cur;
+            if (Math.Abs(hd) > 0.004)
+            {
+                double nv = cur + hd * Math.Min(1.0, dt * 5.0);
+                hugButton.Opacity = (Math.Abs(hbTarget - nv) < 0.01) ? hbTarget : nv;
+            }
+            else if (cur != hbTarget) hugButton.Opacity = hbTarget;
             if (state != St.AskHug && hugButton.Opacity < 0.05) hugButton.Visibility = Visibility.Collapsed;
             else if (state == St.AskHug) hugButton.Visibility = Visibility.Visible;
 
@@ -2744,11 +3003,13 @@ namespace XiaoxiaoZhuochong
         private void HideToTray()
         {
             Hide();
+            SyncTimerInterval();   // 收起来就降到 500ms 心跳，别继续 25fps 空转
         }
 
         private void ShowFromTray()
         {
             if (!IsVisible) Show();
+            SyncTimerInterval();
             Activate();
         }
 
