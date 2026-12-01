@@ -60,6 +60,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestTier();
             TestHunger();
             TestWalkFrames();
+            TestWalkEdge();
             TestToyFrames();
             TestClamps();
             TestSettings();
@@ -116,6 +117,35 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("相位 1125ms → 回到第 0 帧", 0, PetLogic.WalkFrameIndex(1125));
             True("负相位不会越界", PetLogic.WalkFrameIndex(-10) >= 0 && PetLogic.WalkFrameIndex(-10) < 27, null);
             Eq("超长相位按轮取模", PetLogic.WalkFrameIndex(1000), PetLogic.WalkFrameIndex(1000 + PetLogic.WalkTotalMs));
+        }
+
+        // ---------------------------------------------------------------- 走到边上
+        private static void TestWalkEdge()
+        {
+            double minL, maxL;
+            // 1920 宽工作区、300 宽窗口、240 宽身体 → 两侧各 30 透明留白，贴边时身体外沿离边 2
+            PetLogic.WalkLimits(0, 1920, 300, 240, out minL, out maxL);
+            Near("左边界 = 工作区左 − 留白 + 空隙", -28.0, minL, 1e-9);
+            Near("右边界 = 工作区右 − 留白 − 身体 − 空隙", 1920 - 30 - 240 - 2, maxL, 1e-9);
+            Near("可走宽度 = 工作区宽 − 身体宽 − 两侧空隙", 1920 - 240 - 4, maxL - minL, 1e-9);
+
+            // 窗口比身体还窄（缩放异常）也不能给出反向区间
+            PetLogic.WalkLimits(0, 100, 50, 240, out minL, out maxL);
+            True("异常尺寸下 min <= max", minL <= maxL, minL + ".." + maxL);
+
+            // 刹车曲线
+            Near("刹车起点速度系数 = 1", 1.0, PetLogic.BrakeFactor(0.0), 1e-9);
+            Near("刹车中点速度系数 = 0.5", 0.5, PetLogic.BrakeFactor(0.5), 1e-9);
+            Near("刹车终点速度系数 = 0", 0.0, PetLogic.BrakeFactor(1.0), 1e-9);
+            Near("超过终点仍为 0", 0.0, PetLogic.BrakeFactor(1.8), 1e-9);
+            Near("负进度按未开始算 = 1", 1.0, PetLogic.BrakeFactor(-0.4), 1e-9);
+            True("刹车曲线单调递减", PetLogic.BrakeFactor(0.2) > PetLogic.BrakeFactor(0.6), "0.2 应比 0.6 快");
+            Near("刹车距离 = 速度×时长×0.5", 12.6, PetLogic.WalkBrakeDistance(72, 0.35), 1e-9);
+            Near("速度为 0 时不需要刹车距离", 0.0, PetLogic.WalkBrakeDistance(0, 0.35), 1e-9);
+            True("转身停顿在 0.2~0.5 秒", PetLogic.WalkTurnSeconds >= 0.2 && PetLogic.WalkTurnSeconds <= 0.5,
+                PetLogic.WalkTurnSeconds.ToString("0.##"));
+            True("停下时仍与边缘留出空隙", PetLogic.WalkEdgeGap > 0 && PetLogic.WalkEdgeGap < 8,
+                PetLogic.WalkEdgeGap.ToString("0.##"));
         }
 
         // ---------------------------------------------------------------- 小狐狸帧

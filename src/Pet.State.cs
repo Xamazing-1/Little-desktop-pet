@@ -60,7 +60,9 @@ namespace XiaoxiaoZhuochong
             if (s == St.Walk)
             {
                 walkPhaseMs = 0;
-                walkStartedAt = now;
+                walkRampAt = now;
+                walkBraking = false;
+                walkTurning = false;
             }
             else if (flipT != null)
             {

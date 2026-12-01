@@ -141,10 +141,23 @@ namespace XiaoxiaoZhuochong
             ReadyThen(WalkFrames, "等我穿好鞋…", delegate { BeginWalk(8.0, false); });
         }
 
+        // 仅 debug.flag=walktest 时用：把窗口摆到左/右边缘再朝那一侧开走，验证"刹停—转身—再走"
+        private void BeginWalkTest()
+        {
+            Rect wa = SystemParameters.WorkArea;
+            double bw = charW * WALK_ZOOM;
+            double minL, maxL;
+            PetLogic.WalkLimits(wa.Left, wa.Right, Width, bw, out minL, out maxL);
+            Left = walkTestDir > 0 ? maxL - 70 : minL + 70;    // 70 DIP ≈ 1.5 秒的步程，看得清刹车
+            Top = Math.Max(wa.Top, Math.Min(Top, wa.Bottom - Height));
+            Log("walktest dir=" + walkTestDir + " left=" + Left.ToString("0") + " bounds=" + minL.ToString("0") + ".." + maxL.ToString("0"));
+            ReadyThen(WalkFrames, "等我穿好鞋…", delegate { BeginWalk(6.0, false); });
+        }
+
         // 真正开走：自动/菜单两个入口只差时长与说不说话
         private void BeginWalk(double seconds, bool speak)
         {
-            walkDir = rnd.Next(2) == 0 ? -1 : 1;
+            walkDir = walkTestDir != 0 ? walkTestDir : (rnd.Next(2) == 0 ? -1 : 1);
             walkPos = Left;                                   // 每次开走都以窗口当前位置为起点
             SetState(St.Walk, seconds);                        // 走到边上自己掉头
             lastMove = now;
@@ -159,45 +172,67 @@ namespace XiaoxiaoZhuochong
             if (state != St.Walk) return;
             if (dragging) { SetState(St.Idle, 0); return; }
 
+            Rect wa = SystemParameters.WorkArea;
+            // 走路帧放大了 11%，边界按放大后的身体外沿算；窗口两侧的透明留白不算"撞墙"
+            double bodyW = charW * WALK_ZOOM;
+            double minLeft, maxLeft;
+            PetLogic.WalkLimits(wa.Left, wa.Right, Width, bodyW, out minLeft, out maxLeft);
+
+            // 第一步：正在转身。位置和步频都锁住，只让 UpdateFlip 把身子从一侧慢慢转到另一侧，
+            // 加一点下蹲（UpdateTransforms 里），看着是"站定—转身—再迈步"，不是边滑边翻面
+            if (walkTurning)
+            {
+                Left = walkPos;
+                if (now >= walkTurnDoneAt)
+                {
+                    walkTurning = false;
+                    walkRampAt = now;         // 新方向重新从 0 起步
+                    walkPhaseMs = 0.0;        // 从"双脚并拢"的第一帧迈出去，接得上
+                    Log("walk turn done dir=" + walkDir + " left=" + walkPos.ToString("0"));
+                }
+                return;
+            }
+
             // 0.2 身位/秒：慢悠悠地挪。这个速度正好和 27 帧×41.67ms 的步频对得上
             // （一圈 1.125 秒走 0.225 个身位，和素材里支撑脚的位移实测一致），脚底不会打滑
             double speed = charSize * 0.20;
-            Rect wa = SystemParameters.WorkArea;
-            double minLeft = wa.Left - charW * 0.45;
-            double maxLeft = wa.Right - charW * 0.55;
 
-            // 速度系数 f：起步 0.35 秒从 0 缓到 1，收尾（还剩不到 0.4 秒）再缓回 0，
-            // 快到边界也在 28 DIP 内渐停——起步急冲、到点急刹、"撞墙"式掉头都不再有了。
-            // 关键：帧相位和位移用同一个 f 推进，迈一步的距离随速度一起缩，所以减速时脚也不打滑
-            double tIn = Math.Min(1.0, (now - walkStartedAt).TotalSeconds / 0.35);
+            // 速度系数 f：起步 0.35 秒从 0 缓到 1；收尾（还剩不到 0.4 秒）再缓回 0；
+            // 快到边缘时单独走"刹车曲线"，在刹停的那一刻正好贴上边界。
+            // 帧相位和位移用同一个 f 推进，迈一步的距离随速度一起缩，减速时脚也不打滑
+            double tIn = Math.Min(1.0, (now - walkRampAt).TotalSeconds / 0.35);
             double fIn = tIn * tIn * (3.0 - 2.0 * tIn);
             double remS = (stateUntil - now).TotalSeconds;
             double tOut = Math.Min(1.0, Math.Max(0.0, remS) / 0.40);
             double fOut = tOut * tOut * (3.0 - 2.0 * tOut);
-            // 快到边界时提前 26 DIP 减速，但只减到 30%——不能一路渐停到 0，
-            // 否则位置会无限逼近边界却永远差一点，看着像在边上磨蹭
-            double edge = walkDir > 0 ? (maxLeft - walkPos) : (walkPos - minLeft);
-            double fEdge = 1.0;
-            if (edge < 26.0) fEdge = 0.30 + 0.70 * Math.Max(0.0, edge) / 26.0;
-            double f = fIn * fOut * fEdge * Math.Abs(flipCur);
+
+            // 离身体外沿还有多远（右走看右边、左走看左边）
+            double dist = walkDir > 0 ? (maxLeft - walkPos) : (walkPos - minLeft);
+            if (!walkBraking && dist <= PetLogic.WalkBrakeDistance(speed, PetLogic.WalkBrakeSeconds))
+            {
+                walkBraking = true;
+                walkBrakeAt = now;
+                Log("walk brake dist=" + dist.ToString("0.0") + " dir=" + walkDir);
+            }
+            double fBrake = walkBraking
+                ? PetLogic.BrakeFactor((now - walkBrakeAt).TotalSeconds / PetLogic.WalkBrakeSeconds)
+                : 1.0;
+            double f = fIn * fOut * fBrake * Math.Abs(flipCur);
 
             // 位置在程序里自己累加（walkPos），不读回窗口的 Left。
             // Window.Left 会被窗口实际位置（整像素）同步回去，慢速下每跳只走 1.3 个 DIP，
             // 取整会吃掉零头：走一会儿就比该走的速度慢一截，而且位移是一格一格蹦的
             walkPos += walkDir * speed * f * dt;
             walkPhaseMs += dt * 1000.0 * f;
-            if (walkPos <= minLeft)
+
+            double distAfter = walkDir > 0 ? (maxLeft - walkPos) : (walkPos - minLeft);
+            if (distAfter <= 0.8 || (walkBraking && fBrake <= 0.02))
             {
-                walkPos = minLeft;
-                walkDir = 1;
-                ApplyFlip(true);
+                // 贴边了：夹回边界，停在这里开始转身
+                walkPos = walkDir > 0 ? Math.Min(walkPos, maxLeft) : Math.Max(walkPos, minLeft);
+                BeginTurn();
             }
-            else if (walkPos >= maxLeft)
-            {
-                walkPos = maxLeft;
-                walkDir = -1;
-                ApplyFlip(false);
-            }
+
             Left = walkPos;
             if (DebugOn && now >= walkLogAt)
             {
@@ -205,6 +240,19 @@ namespace XiaoxiaoZhuochong
                 walkLogAt = now.AddMilliseconds(500);
                 Log("walk left=" + Left.ToString("0") + " dir=" + walkDir + " f=" + f.ToString("0.00"));
             }
+        }
+
+        // 到边、刹停、原地掉头：方向立刻换（UpdateFrame 会据此把镜像动画从这一侧转到另一侧），
+        // 但接下来 WalkTurnSeconds 里位置不动、步频不走，等身子转正了才迈第一步
+        private void BeginTurn()
+        {
+            walkTurning = true;
+            walkBraking = false;
+            walkDir = -walkDir;
+            walkPhaseMs = 0.0;
+            walkTurnDoneAt = now.AddSeconds(PetLogic.WalkTurnSeconds);
+            ApplyFlip(walkDir > 0);
+            Log("walk turn dir=" + walkDir + " left=" + walkPos.ToString("0"));
         }
 
         private void UpdateIdleActs()
@@ -237,6 +285,7 @@ namespace XiaoxiaoZhuochong
 
         private void UpdateFullscreen()
         {
+            if (walkTestDir != 0) return;   // 仅 walktest：别让全屏让位把自测窗口藏到后面
             if (now < nextFsCheck) return;
             nextFsCheck = now.AddSeconds(0.7);
             if (!IsVisible) return;
@@ -346,6 +395,14 @@ namespace XiaoxiaoZhuochong
                     break;
                 case St.Study:
                     bob = sway * 1.2;
+                    break;
+                case St.Walk:
+                    if (walkTurning)
+                    {
+                        // 转身时轻轻沉一下腰，像真的踩住了地面借力
+                        double p = 1.0 - Math.Max(0.0, (walkTurnDoneAt - now).TotalSeconds) / PetLogic.WalkTurnSeconds;
+                        bob = -1.6 * Math.Sin(Math.PI * Math.Min(1.0, Math.Max(0.0, p)));
+                    }
                     break;
             }
 

@@ -69,6 +69,48 @@ namespace XiaoxiaoZhuochong
             return idx;
         }
 
+        // ------------------------------------------------------------ 走到边上
+
+        // 走到屏幕边缘要"停—转—再走"，不能一边迈步一边翻面（那会像原地滑步）。
+        // 三个数决定手感：刹车用多久、转身站多久、停的位置离边留多少。
+        public const double WalkBrakeSeconds = 0.35;   // 从全速减到 0 的时间
+        public const double WalkTurnSeconds = 0.34;    // 站定转身的停顿（镜像动画本身 0.16 秒）
+        public const double WalkEdgeGap = 2.0;         // 停下时身体外沿离屏幕边留的空隙（DIP）
+
+        /// <summary>
+        /// 走路时窗口左边界可用的区间。按"身体外沿"算：窗口宽减去身体宽就是两侧的透明留白，
+        /// 留白不算撞墙，身体贴到工作区边上才算。waLeft/waRight 是工作区左右边。
+        /// </summary>
+        public static void WalkLimits(double waLeft, double waRight, double windowWidth, double bodyWidth,
+                                      out double minLeft, out double maxLeft)
+        {
+            double pad = Math.Max(0.0, (windowWidth - bodyWidth) * 0.5);
+            minLeft = waLeft - pad + WalkEdgeGap;
+            maxLeft = waRight - pad - bodyWidth - WalkEdgeGap;
+            if (maxLeft < minLeft)
+            {
+                // 窗口比屏幕还宽之类的异常情况：钉在中间，别让区间反向
+                double mid = (minLeft + maxLeft) * 0.5;
+                minLeft = mid;
+                maxLeft = mid;
+            }
+        }
+
+        /// <summary>刹车触发距离：从全速用 smoothstep 减到 0，平均速度是一半。</summary>
+        public static double WalkBrakeDistance(double speed, double seconds)
+        {
+            return Math.Max(0.0, speed) * Math.Max(0.0, seconds) * 0.5;
+        }
+
+        /// <summary>刹车进度 0..1 → 速度系数 1..0（smoothstep，两头都不"顿"）。</summary>
+        public static double BrakeFactor(double progress)
+        {
+            double t = progress;
+            if (t <= 0) return 1.0;
+            if (t >= 1) return 0.0;
+            return 1.0 - t * t * (3.0 - 2.0 * t);
+        }
+
         // ------------------------------------------------------------ 抱小狐狸帧
 
         // 每一段的停留时长（ms）：按相邻帧实际位移量分配，位移大的一段短、位移小的一段长。

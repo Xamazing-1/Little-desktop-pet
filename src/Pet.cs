@@ -278,7 +278,13 @@ private double hungerBase = 22.0;
         private double flipCur = 1.0;         // 当前镜像系数（-1 = 镜像朝右，1 = 原样朝左），转身时在两者之间过渡
         private double flipTarget = 1.0;
         private double walkPhaseMs = 0;       // 走路帧的相位（ms），按播放速率累加，不等同于经过的时间
-        private DateTime walkStartedAt = DateTime.MinValue;
+        private DateTime walkRampAt = DateTime.MinValue;   // 本段起步的时刻：速度从 0 缓到 1 的基准（转身后重新起算）
+        private bool walkBraking = false;                  // 正在往边缘刹车
+        private DateTime walkBrakeAt = DateTime.MinValue;
+        private bool walkTurning = false;                  // 正在原地转身（位置与相位都锁住）
+        private DateTime walkTurnDoneAt = DateTime.MinValue;
+        private int walkTestDir = 0;          // 仅 debug.flag 含 walktest 时非 0：强制方向，方便贴边验证
+        private DateTime walkTestAt = DateTime.MinValue;
 
         // 站着蹲一会儿（以前躲猫猫时蹲下的那个姿势）
 
@@ -354,6 +360,15 @@ private double hungerBase = 22.0;
                     }
                     // 故障注入：用来验证模块隔离与熔断（正常使用不会带这个 flag）
                     if (flag.IndexOf("fault", StringComparison.OrdinalIgnoreCase) >= 0) faultMode = true;
+                    // 贴边转身自测：先把窗口挪到左（walktest）或右（walktestr）边缘，2 秒后朝那一侧开走
+                    if (flag.IndexOf("walktest", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        bool right = flag.IndexOf("walktestr", StringComparison.OrdinalIgnoreCase) >= 0;
+                        walkTestDir = right ? 1 : -1;
+                        lastMove = now.AddSeconds(-95);
+                        // 摆位必须等 OnLoaded 把上次位置恢复完再做，否则会被 cfg.X 覆盖
+                        walkTestAt = now.AddSeconds(2.5);
+                    }
                 }
                 catch { }
             }
@@ -618,6 +633,11 @@ private double hungerBase = 22.0;
             // 位置就被多推进一大截——走路会比设定的速度还快 7 成
             inTick = true;
             now = DateTime.Now;
+            if (walkTestAt != DateTime.MinValue && now >= walkTestAt)
+            {
+                walkTestAt = DateTime.MinValue;
+                BeginWalkTest();
+            }
             if (lastClockTicks > 0)
                 dt = (ticksNow - lastClockTicks) / (double)Stopwatch.Frequency;
             lastClockTicks = ticksNow;
