@@ -27,6 +27,7 @@ namespace XiaoxiaoZhuochong
     {
         private void Poke()
         {
+            if (IsSitState()) return;      // 坐着的时候不蹦不叫，只管陪坐
             if (state == St.Crying || state == St.AskHug)
             {
                 Say(Lines.Pick(rnd, Lines.Soothe), 3.2);
@@ -82,6 +83,12 @@ namespace XiaoxiaoZhuochong
             // 大动作的帧不常驻：离开走路/抱狐狸就把那组帧还掉（几十 MB），下次开演前再预取
             if (prev == St.Walk && s != St.Walk) ReleaseFrames("walk_");
             if (prev == St.Toy && s != St.Toy) ReleaseFrames("toy_");
+            // 坐下动作播完只留一张坐姿常态图，序列帧（几十 MB）还掉；站起来时连常态图一起还
+            if (prev == St.SitDown && s != St.SitDown) ReleaseFrames("sit_");
+            if (prev == St.SitUp && s != St.SitUp) ReleaseFrames("up_");
+            if (prev == St.SitIdle && s != St.SitIdle) ReleaseFrames("sitidle");
+            if (IsSitState() != (prev == St.SitDown || prev == St.SitIdle || prev == St.SitUp))
+                FitWindowForPose();
             // 交互引起的状态变化立刻反映到画面（Tick 内部调用时 PushFrameNow 会自动跳过）
             PushFrameNow();
         }
@@ -135,11 +142,22 @@ namespace XiaoxiaoZhuochong
                     Log("walk end left=" + Left.ToString("0"));
                     ScheduleWalk(40, 90);
                     break;
+                case St.SitDown:
+                    SetState(St.SitIdle, 0);          // 坐定：不再计时，也不许自动走动
+                    Log("sit done");
+                    break;
+                case St.SitUp:
+                    SetState(St.Idle, 0);
+                    ScheduleWalk(45, 95);             // 站起来后重新排自动走路/抱狐狸
+                    ScheduleToy(160, 300);
+                    Log("stand done");
+                    break;
             }
         }
 
         private void DoPinch(bool left)
         {
+            if (IsSitState()) return;
             if (now < pinchCooldown) return;
             if (state == St.Crying || state == St.AskHug) return;
             pinchCooldown = now.AddSeconds(1.0);
@@ -157,6 +175,7 @@ namespace XiaoxiaoZhuochong
 
         private void DoHug()
         {
+            if (IsSitState()) return;
             if (state == St.Hug) return;
             if (AffTier() == 0)
             {
@@ -178,6 +197,7 @@ namespace XiaoxiaoZhuochong
         // 返回 false 表示这次没摸成（正在吃饭 / 正在哭）。
         private bool PetOnce(bool fromMenu)
         {
+            if (IsSitState()) return false;
             if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return false;
             if (state == St.Crying) return false;               // 哭的时候得先抱一抱
             AddAffection(5.0);                                  // 摸一次头 +5
@@ -196,6 +216,7 @@ namespace XiaoxiaoZhuochong
 
         private void Feed()
         {
+            if (IsSitState()) return;
             if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return;
             if (state == St.Crying || state == St.AskHug)
             {
@@ -238,6 +259,7 @@ namespace XiaoxiaoZhuochong
 
         private void StartStudy(int minutes)
         {
+            if (IsSitState()) return;
             if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return;
             if (AffTier() == 0)
             {
@@ -291,7 +313,7 @@ namespace XiaoxiaoZhuochong
             if (timer == null) return;
             TimeSpan want;
             if (!IsVisible || WindowState == WindowState.Minimized) want = TimeSpan.FromMilliseconds(500);
-            else if (state == St.Walk) want = TimeSpan.FromMilliseconds(20.83);
+            else if (state == St.Walk || state == St.SitDown || state == St.SitUp) want = TimeSpan.FromMilliseconds(20.83);
             else if (IsCalm()) want = TimeSpan.FromMilliseconds(100);
             else want = TimeSpan.FromMilliseconds(40);
             if (timer.Interval != want) timer.Interval = want;

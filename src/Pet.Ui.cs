@@ -288,8 +288,10 @@ namespace XiaoxiaoZhuochong
             cfg.Scale = s;
             charSize = BASE_HEIGHT * s;
             charW = charSize * frameAspect;
-            appliedBoxZoom = -1;        // 缩放变了，图片框尺寸要重算一次
-            double w = Math.Max(charW + 24.0, 300.0);
+            appliedBoxW = -1;            // 缩放变了，图片框尺寸要重算一次
+            appliedBoxH = -1;
+            // 坐姿的腿摊得比肩宽，窗口按当前姿态的宽度给，别把鞋尖裁掉
+            double w = Math.Max(PoseAspect() * charSize + 24.0, 300.0);
             double h = charSize + BUBBLE_SPACE;
 
             if (keepAnchor && !double.IsNaN(Left) && prevW > 0)
@@ -301,10 +303,42 @@ namespace XiaoxiaoZhuochong
             Width = w;
             Height = h;
             ApplyImageBox();
-            shadowOval.Width = Math.Max(50.0, charW * 0.72);
-            shadowOval.Height = Math.Max(9.0, charSize * 0.048);
+            UpdateShadowForPose();
             bubble.MaxWidth = w - 26;
             bubbleHost.Width = w;
+            ClampToScreen();
+        }
+
+        // 坐姿帧是更宽的画布，窗口/影子都要跟着换一档宽度，人物本身仍按同一像素密度显示
+        private bool IsSitState()
+        {
+            return state == St.SitDown || state == St.SitIdle || state == St.SitUp;
+        }
+
+        private double PoseAspect()
+        {
+            return IsSitState() ? SIT_ASPECT : frameAspect;
+        }
+
+        private void UpdateShadowForPose()
+        {
+            if (shadowOval == null) return;
+            shadowOval.Width = IsSitState() ? Math.Max(70.0, charSize * 0.86) : Math.Max(50.0, charW * 0.72);
+            shadowOval.Height = Math.Max(9.0, charSize * 0.048);
+        }
+
+        // 进出坐姿时窗口宽度换档：以底边中点为准，人物不会横跳
+        private void FitWindowForPose()
+        {
+            if (double.IsNaN(Width) || Width <= 0) return;
+            double want = Math.Max(PoseAspect() * charSize + 24.0, 300.0);
+            if (Math.Abs(want - Width) < 0.5) return;
+            double prevW = Width;
+            Left += (prevW - want) * 0.5;
+            Width = want;
+            bubble.MaxWidth = want - 26;
+            bubbleHost.Width = want;
+            UpdateShadowForPose();
             ClampToScreen();
         }
 
@@ -381,6 +415,10 @@ namespace XiaoxiaoZhuochong
 
             chatMenuItem = (WF.ToolStripMenuItem)Mi("和她说说话…", delegate { ChatMenuClick(); });
             m.Items.Add(chatMenuItem);
+
+            // 坐下 / 站起：同一时刻只留一个——站着只给「坐下」，坐着只给「站起来」
+            sitMenuItem = (WF.ToolStripMenuItem)Mi("让她坐下", delegate { ToggleSit(); });
+            m.Items.Add(sitMenuItem);
             m.Items.Add(Sep());
 
             // 所有"让她做点什么"的项都收进「动作」，主菜单只留开关和工具类
@@ -465,6 +503,15 @@ namespace XiaoxiaoZhuochong
                 {
                     string want = (chatWin != null && chatWin.IsVisible) ? "收起对话框" : "和她说说话…";
                     if (chatMenuItem.Text != want) chatMenuItem.Text = want;
+                }
+                if (sitMenuItem != null)
+                {
+                    bool sitting = state == St.SitIdle;
+                    string want = sitting ? "让她站起来" : "让她坐下";
+                    if (sitMenuItem.Text != want) sitMenuItem.Text = want;
+                    // 坐/起动作正在播的时候不给点，避免半路切姿态跳帧
+                    bool busy = state == St.SitDown || state == St.SitUp;
+                    if (sitMenuItem.Enabled != !busy) sitMenuItem.Enabled = !busy;
                 }
                 if (studyByCfgItem != null)
                 {

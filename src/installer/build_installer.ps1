@@ -47,6 +47,10 @@ foreach ($n in $wanted) {
     if (Test-Path $f) { Copy-Item $f "$Stage\assets\body_v1\$n.png" } else { $missing += $n }
 }
 if ($missing.Count -gt 0) { throw ("缺少帧: " + ($missing -join ",")) }
+# 坐下/站起序列帧 + 坐姿常态图（不在 FrameNames 里，按前缀收集）
+$seq = @(Get-ChildItem "$Root\assets\body_v1" -Filter 'sit_*.png') + @(Get-ChildItem "$Root\assets\body_v1" -Filter 'up_*.png') + @(Get-ChildItem "$Root\assets\body_v1" -Filter 'sitidle.png')
+if ($seq.Count -lt 127) { throw ("坐下/站起帧不完整，只有 " + $seq.Count + " 个") }
+foreach ($f in $seq) { Copy-Item $f.FullName "$Stage\assets\body_v1\$($f.Name)" }
 Copy-Item "$Root\assets\body_v1\frames.txt" "$Stage\assets\body_v1\frames.txt"
 New-Item -ItemType Directory -Path "$Stage\assets\fonts" -Force | Out-Null
 Copy-Item "$Root\assets\fonts\zcool_kuaile.ttf" "$Stage\assets\fonts\zcool_kuaile.ttf"

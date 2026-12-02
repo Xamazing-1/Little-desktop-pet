@@ -101,7 +101,7 @@ namespace XiaoxiaoZhuochong
 
         private void StartToy2()
         {
-            if (dragging) return;
+            if (dragging || IsSitState()) return;
             ReadyThen(ToyFrames, "我这就去抱小狐狸…", delegate
             {
                 BeginToy();
@@ -116,6 +116,47 @@ namespace XiaoxiaoZhuochong
             SetState(St.Toy, 9.5);
             lastMove = now;
             SpawnSparkle(2);
+        }
+
+        // -------------------------------------------------------- 坐下 / 站起
+
+        private void ToggleSit()
+        {
+            if (state == St.SitIdle) StandUpFromMenu();
+            else SitFromMenu();
+        }
+
+        private void SitFromMenu()
+        {
+            if (dragging) return;
+            if (IsSitState()) return;
+            if (state == St.Study) StopStudy();
+            if (state != St.Idle)
+            {
+                // 正在摸头/喂饭之类的小动作：等它自己结束，先不硬切
+                Say("等我一下下…", 2.0);
+                return;
+            }
+            ReadyThen(SitReadyGroup, "我坐一下…", delegate { BeginSit(); });
+        }
+
+        private void BeginSit()
+        {
+            SetState(St.SitDown, SitDownFrames.Length * SIT_FRAME_MS / 1000.0);
+            Log("sit begin frames=" + SitDownFrames.Length);
+        }
+
+        private void StandUpFromMenu()
+        {
+            if (dragging) return;
+            if (state != St.SitIdle) return;
+            ReadyThen(SitUpFrames, "起——", delegate { BeginStandUp(); });
+        }
+
+        private void BeginStandUp()
+        {
+            SetState(St.SitUp, SitUpFrames.Length * SIT_FRAME_MS / 1000.0);
+            Log("stand begin frames=" + SitUpFrames.Length);
         }
 
         // -------------------------------------------------------- 自动左右走
@@ -136,7 +177,7 @@ namespace XiaoxiaoZhuochong
 
         private void StartWalkFromMenu()
         {
-            if (dragging) return;
+            if (dragging || IsSitState()) return;
             if (state != St.Idle) return;
             ReadyThen(WalkFrames, "等我穿好鞋…", delegate { BeginWalk(8.0, false); });
         }

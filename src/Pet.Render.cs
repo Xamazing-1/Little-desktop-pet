@@ -202,6 +202,11 @@ namespace XiaoxiaoZhuochong
 
         private string FrameForState()
         {
+            // 坐/起两段是一次性序列，按时间取帧；坐定后停在一张常态图上
+            if (state == St.SitDown) return SeqFrameAt(SitDownFrames);
+            if (state == St.SitUp) return SeqFrameAt(SitUpFrames);
+            if (state == St.SitIdle) return "sitidle";
+
             int tier = AffTier();
             if (dragging && tier == 0) return "cling";      // 拉她也不动，死抓住地面
             if (tier == 0 && (state == St.Idle || state == St.Pet)) return "resist_a";
@@ -248,12 +253,24 @@ namespace XiaoxiaoZhuochong
             }
         }
 
+        // 一次性序列按时间轴取帧：24fps，正好一帧一步，播完停在最后一帧
+        private string SeqFrameAt(string[] seq)
+        {
+            int i = (int)((now - stateStart).TotalMilliseconds / SIT_FRAME_MS);
+            if (i < 0) i = 0;
+            if (i >= seq.Length) i = seq.Length - 1;
+            return seq[i];
+        }
+
         // -------------------------------------------------------- 按需加载
 
         // 这两组帧只在特定动作里用：走路 27 帧、抱狐狸 12 帧。启动不加载，动作前预取、动作后释放。
         private static bool IsLazyGroup(string name)
         {
-            return name.StartsWith("walk_", StringComparison.Ordinal) || name.StartsWith("toy_", StringComparison.Ordinal);
+            return name.StartsWith("walk_", StringComparison.Ordinal)
+                || name.StartsWith("toy_", StringComparison.Ordinal)
+                || name.StartsWith("sit_", StringComparison.Ordinal)
+                || name.StartsWith("up_", StringComparison.Ordinal);
         }
 
         private readonly HashSet<string> lazyLoading = new HashSet<string>();
@@ -384,18 +401,26 @@ namespace XiaoxiaoZhuochong
             }
         }
 
-        // 行走帧统一放大 11%，让她走路时和站着一样高；其余帧按原尺寸
-        private double appliedBoxZoom = -1;
+        // 行走帧统一放大 11%，让她走路时和站着一样高；其余帧按原尺寸。
+        // 坐姿帧画布更宽（900×1061），按帧自己的宽高比给框，人物像素密度始终一致
+        private double appliedBoxW = -1;
+        private double appliedBoxH = -1;
 
         private void ApplyImageBox()
         {
             // 尺寸只有「走路放大 11%」和「原尺寸」两档：同一档内换帧不该再写 Width/Height。
             // 以前走路 24fps 每帧都写一次宽高，等于每帧触发一次布局计算。
             double k = (currentFrame.StartsWith("walk_")) ? WALK_ZOOM : 1.0;
-            if (k == appliedBoxZoom) return;
-            appliedBoxZoom = k;
-            charImage.Width = charW * k;
-            charImage.Height = charSize * k;
+            double aspect = frameAspect;
+            BitmapImage bmp = charImage.Source as BitmapImage;
+            if (bmp != null && bmp.PixelHeight > 0) aspect = bmp.PixelWidth / (double)bmp.PixelHeight;
+            double w = charSize * aspect * k;
+            double h = charSize * k;
+            if (Math.Abs(w - appliedBoxW) < 0.01 && Math.Abs(h - appliedBoxH) < 0.01) return;
+            appliedBoxW = w;
+            appliedBoxH = h;
+            charImage.Width = w;
+            charImage.Height = h;
         }
 
     }

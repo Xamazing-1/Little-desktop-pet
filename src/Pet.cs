@@ -72,6 +72,33 @@ namespace XiaoxiaoZhuochong
 
         // 抱小狐狸每段停留时长放在 PetLogic.ToyStepMs（带累计表与二分查帧，见 Logic.cs）
 
+        // 坐下 / 站起：素材是按 24fps 从动作视频里等间隔抽出来的，播一遍就切常态。
+        // 帧不进启动包，点菜单时后台预取，播完立刻还掉（和走路同一套惰性加载）
+        private const double SIT_FRAME_MS = 1000.0 / 24.0;
+        private static readonly string[] SitDownFrames = Seq("sit_", 60);
+        private static readonly string[] SitUpFrames = Seq("up_", 66);
+        // 坐姿常态图单独一张，不跟着序列一起还掉
+        private static readonly string[] SitIdleGroup = new string[] { "sitidle" };
+        private static readonly string[] SitReadyGroup = Concat(SitDownFrames, SitIdleGroup);
+
+        private static string[] Seq(string prefix, int n)
+        {
+            string[] a = new string[n];
+            for (int i = 0; i < n; i++) a[i] = prefix + (i + 1).ToString("00");
+            return a;
+        }
+
+        private static string[] Concat(string[] a, string[] b)
+        {
+            string[] r = new string[a.Length + b.Length];
+            a.CopyTo(r, 0);
+            b.CopyTo(r, a.Length);
+            return r;
+        }
+
+        // 坐姿帧是一块更宽的画布（900×1061）：腿摊开后比站着宽约四成，用独立宽高比显示
+        private const double SIT_ASPECT = 900.0 / 1061.0;
+
         private double frameAspect = 0.603;   // 帧画布宽高比，启动时按 idle 帧实际尺寸修正
 
         private Settings cfg = new Settings();
@@ -264,6 +291,7 @@ private double hungerBase = 22.0;
         private WF.ToolStripMenuItem autoStartItem;
         private WF.ToolStripMenuItem studyByCfgItem;   // 「按设置时长」那一条，文字要跟着配置变
         private WF.ToolStripMenuItem chatMenuItem;     // 「和她说说话 / 收起对话框」随面板开关变字
+        private WF.ToolStripMenuItem sitMenuItem;      // 「让她坐下 / 让她站起来」随姿态变字
         private DispatcherTimer saveTimer;             // 配置写盘防抖（400ms 合并）
 
         private DateTime nextToy = DateTime.MinValue;
@@ -360,6 +388,12 @@ private double hungerBase = 22.0;
                         nextWalk = now.AddSeconds(10);
                         lastMove = now.AddSeconds(-95);
                     }
+                    // 坐/起自测：3 秒后自己坐下，坐稳 6 秒再站起来（只在 debug.flag 里写 sittest 时生效）
+                    if (flag.IndexOf("sittest", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        sitTestStage = 0;
+                        sitTestAt = now.AddSeconds(3);
+                    }
                     // 故障注入：用来验证模块隔离与熔断（正常使用不会带这个 flag）
                     if (flag.IndexOf("fault", StringComparison.OrdinalIgnoreCase) >= 0) faultMode = true;
                     // 贴边转身自测：先把窗口挪到左（walktest）或右（walktestr）边缘，2 秒后朝那一侧开走
@@ -381,6 +415,28 @@ private double hungerBase = 22.0;
         }
 
         private FontFamily CuteFont;
+
+        // 仅 debug.flag=sittest 用：自动走一遍「坐下—站起」，方便抓图核对
+        private int sitTestStage = -1;
+        private DateTime sitTestAt = DateTime.MinValue;
+
+        private void RunSitTest()
+        {
+            if (sitTestStage < 0 || now < sitTestAt) return;
+            if (sitTestStage == 0)
+            {
+                sitTestStage = 1;
+                sitTestAt = now.AddSeconds(7);
+                SitFromMenu();
+            }
+            else if (sitTestStage == 1)
+            {
+                sitTestStage = 2;
+                sitTestAt = now.AddSeconds(30);
+                Log("sittest state=" + state);
+                StandUpFromMenu();
+            }
+        }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
@@ -726,6 +782,7 @@ private double hungerBase = 22.0;
             modLogic = delegate
             {
                 RunPendingAction();     // 素材没就绪时排队的动作，到齐了在这里补上
+                RunSitTest();
                 UpdateProgress();
                 UpdateIdleActs();
                 UpdateWalk();

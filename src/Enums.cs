@@ -7,7 +7,8 @@ namespace XiaoxiaoZhuochong
     internal enum St
     {
         Idle, Pet, PinchL, PinchR, Annoyed1, Annoyed2, Annoyed3,
-        Crying, AskHug, Hug, FeedBase, FeedReady, Chew, Study, Toy, Walk
+        Crying, AskHug, Hug, FeedBase, FeedReady, Chew, Study, Toy, Walk,
+        SitDown, SitIdle, SitUp
     }
 
     internal enum Zone { Move, Head, CheekL, CheekR }
