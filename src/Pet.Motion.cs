@@ -131,6 +131,10 @@ namespace XiaoxiaoZhuochong
             if (dragging) return;
             if (IsSitState()) return;
             if (state == St.Study) StopStudy();
+            // 走路、抱狐狸、摸头这类可以立刻打断的动作，先收回站立再坐；
+            // 吃饭/嚼东西有碗和计时，等它吃完这口再坐。
+            if (state == St.Walk || state == St.Toy || state == St.Pet || state == St.Hug)
+                SetState(St.Idle, 0);
             if (state != St.Idle)
             {
                 // 正在摸头/喂饭之类的小动作：等它自己结束，先不硬切
