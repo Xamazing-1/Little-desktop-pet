@@ -22,10 +22,10 @@ namespace XiaoxiaoZhuochong
     {
         private const double ChatW = 260.0;
         private const double ChatH = 119.0;
-        // 输入框：宽度约为原来的一半；字号翻倍；文字在框里上下左右都居中
+        // 输入框：宽度约为原来的一半；字号是 v1.1.1 的 2/3；文字在框里上下左右都居中；字体跟头顶气泡一致
         private const double InputW = 112.0;
         private const double InputH = 42.0;
-        private const double InputFont = 21.0;
+        private const double InputFont = 14.0;
 
         private Window chatWin;
         private TextBox chatInput;
@@ -85,7 +85,7 @@ namespace XiaoxiaoZhuochong
 
             chatHint = new TextBlock();
             chatHint.Text = "说点什么…";
-            chatHint.FontFamily = new FontFamily("Microsoft YaHei UI");
+            chatHint.FontFamily = CuteFont;
             chatHint.FontSize = InputFont;
             chatHint.Foreground = new SolidColorBrush(Color.FromRgb(150, 160, 180));
             chatHint.Width = InputW;
@@ -96,7 +96,7 @@ namespace XiaoxiaoZhuochong
             inner.Children.Add(chatHint);
 
             chatInput = new TextBox();
-            chatInput.FontFamily = new FontFamily("Microsoft YaHei UI");
+            chatInput.FontFamily = CuteFont;
             chatInput.FontSize = InputFont;
             chatInput.Foreground = new SolidColorBrush(Color.FromRgb(62, 74, 98));
             chatInput.CaretBrush = new SolidColorBrush(Color.FromRgb(90, 110, 150));
@@ -118,6 +118,31 @@ namespace XiaoxiaoZhuochong
             inner.Children.Add(chatInput);
 
             host.Children.Add(inner);
+
+            // 右上角关闭按钮：收面板，并记住下次启动不再自动摆出来
+            Border chatClose = new Border();
+            chatClose.Width = 22;
+            chatClose.Height = 22;
+            chatClose.Background = Brushes.Transparent;
+            chatClose.HorizontalAlignment = HorizontalAlignment.Right;
+            chatClose.VerticalAlignment = VerticalAlignment.Top;
+            chatClose.Margin = new Thickness(0, 21, 36, 0);
+            chatClose.Cursor = Cursors.Hand;
+            chatClose.ToolTip = "收起对话框";
+            TextBlock closeGlyph = new TextBlock();
+            closeGlyph.Text = "×";
+            closeGlyph.FontFamily = new FontFamily("Microsoft YaHei UI");
+            closeGlyph.FontSize = 18;
+            closeGlyph.Foreground = new SolidColorBrush(Color.FromRgb(118, 130, 154));
+            closeGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            closeGlyph.VerticalAlignment = VerticalAlignment.Center;
+            chatClose.Child = closeGlyph;
+            chatClose.MouseEnter += delegate { closeGlyph.Foreground = new SolidColorBrush(Color.FromRgb(74, 88, 120)); };
+            chatClose.MouseLeave += delegate { closeGlyph.Foreground = new SolidColorBrush(Color.FromRgb(118, 130, 154)); };
+            chatClose.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; };
+            chatClose.MouseLeftButtonUp += delegate { CloseChatPanel(); };
+            host.Children.Add(chatClose);
+
             chatWin.Content = host;
 
             chatWin.MouseLeftButtonDown += delegate { chatWin.DragMove(); };
@@ -313,6 +338,13 @@ namespace XiaoxiaoZhuochong
             EnsureChatWindow();
             if (chatWin.IsVisible) { HideChat(); cfg.ChatPanel = false; }
             else { ShowChat(); cfg.ChatPanel = true; }
+            SaveCfg();
+        }
+
+        private void CloseChatPanel()
+        {
+            HideChat();
+            cfg.ChatPanel = false;
             SaveCfg();
         }
     }

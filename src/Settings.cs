@@ -28,7 +28,7 @@ namespace XiaoxiaoZhuochong
         public int StudyMinutes = 10;
         public bool Autostart = false;
         public double Affection = 60.0;      // 好感度 0~200，初始 60
-        public bool ChatPanel = true;        // 启动时是否把对话面板一起摆出来
+        public bool ChatPanel = false;       // 启动时是否把对话面板一起摆出来（默认藏着，右键唤出）
         public string AiModel = "";          // 指定 models\ 下的 gguf 文件名；空 = 取第一个
 
         public static Settings Load(string path)

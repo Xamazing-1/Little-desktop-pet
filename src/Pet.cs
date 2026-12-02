@@ -263,6 +263,7 @@ private double hungerBase = 22.0;
         private WF.ToolStripMenuItem topMostItem;
         private WF.ToolStripMenuItem autoStartItem;
         private WF.ToolStripMenuItem studyByCfgItem;   // 「按设置时长」那一条，文字要跟着配置变
+        private WF.ToolStripMenuItem chatMenuItem;     // 「和她说说话 / 收起对话框」随面板开关变字
         private DispatcherTimer saveTimer;             // 配置写盘防抖（400ms 合并）
 
         private DateTime nextToy = DateTime.MinValue;

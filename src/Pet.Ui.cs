@@ -379,7 +379,8 @@ namespace XiaoxiaoZhuochong
             WF.ContextMenuStrip m = new WF.ContextMenuStrip();
             m.ShowImageMargin = false;
 
-            m.Items.Add(Mi("和她说说话…", delegate { ChatMenuClick(); }));
+            chatMenuItem = (WF.ToolStripMenuItem)Mi("和她说说话…", delegate { ChatMenuClick(); });
+            m.Items.Add(chatMenuItem);
             m.Items.Add(Sep());
 
             // 所有"让她做点什么"的项都收进「动作」，主菜单只留开关和工具类
@@ -460,6 +461,11 @@ namespace XiaoxiaoZhuochong
                 // 打开菜单时只刷新"会变"的两处，菜单本身只建一次（原来每次右键都重建 20 多个项）
                 if (topMostItem != null) topMostItem.Checked = Topmost;
                 if (autoStartItem != null) autoStartItem.Checked = IsAutoStartEnabled();
+                if (chatMenuItem != null)
+                {
+                    string want = (chatWin != null && chatWin.IsVisible) ? "收起对话框" : "和她说说话…";
+                    if (chatMenuItem.Text != want) chatMenuItem.Text = want;
+                }
                 if (studyByCfgItem != null)
                 {
                     string want = "按设置时长（" + cfg.StudyMinutes + " 分钟）";
