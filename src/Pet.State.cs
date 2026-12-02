@@ -76,6 +76,12 @@ namespace XiaoxiaoZhuochong
             {
                 hugButton.Visibility = Visibility.Collapsed;
             }
+            if (s == St.SitIdle)
+            {
+                sitBlinkUntil = DateTime.MinValue;
+                sitBlinkChained = false;
+                nextSitBlink = now.AddSeconds(3.0 + rnd.NextDouble() * 5.0);
+            }
             if (s == St.AskHug)
             {
                 SetImage("asking_hug");
@@ -314,7 +320,7 @@ namespace XiaoxiaoZhuochong
             TimeSpan want;
             if (!IsVisible || WindowState == WindowState.Minimized) want = TimeSpan.FromMilliseconds(500);
             else if (state == St.Walk || state == St.SitDown || state == St.SitUp) want = TimeSpan.FromMilliseconds(20.83);
-            else if (IsCalm()) want = TimeSpan.FromMilliseconds(100);
+            else if (IsCalm()) want = TimeSpan.FromMilliseconds(state == St.SitIdle ? 60 : 100);
             else want = TimeSpan.FromMilliseconds(40);
             if (timer.Interval != want) timer.Interval = want;
         }
@@ -322,7 +328,7 @@ namespace XiaoxiaoZhuochong
         // 真的没什么在动：这时不需要 25fps，眨眼延迟 60ms 也看不出来
         private bool IsCalm()
         {
-            if (state != St.Idle || dragging) return false;
+            if ((state != St.Idle && state != St.SitIdle) || dragging) return false;
             if (particles.Count > 0) return false;
             if (bubbleAlpha > 0.004 || hugButton.Opacity > 0.004) return false;
             if (affBar != null && affBar.Opacity < 0.995) return false;
@@ -381,6 +387,7 @@ namespace XiaoxiaoZhuochong
 
         private void UpdateBlink()
         {
+            if (state == St.SitIdle) { UpdateSitBlink(); return; }
             if (state != St.Idle) return;
 
             // 排查用（同目录有 debug.flag 时）：眨眼拉长到 650ms、0.8 秒一循环，方便截图核对
@@ -415,6 +422,31 @@ namespace XiaoxiaoZhuochong
                 smileUntil = now.AddSeconds(1.6);
                 Log("smile");
                 nextSmile = now.AddSeconds(22 + rnd.NextDouble() * 40);
+            }
+        }
+
+        private void UpdateSitBlink()
+        {
+            if (DebugOn)
+            {
+                sitBlinkUntil = now.AddMilliseconds(650);
+                nextSitBlink = now.AddSeconds(0.8);
+                return;
+            }
+            if (now >= nextSitBlink)
+            {
+                sitBlinkUntil = now.AddMilliseconds(130);
+                Log("sit blink");
+                if (rnd.NextDouble() < 0.28 && !sitBlinkChained)
+                {
+                    sitBlinkChained = true;
+                    nextSitBlink = now.AddSeconds(0.2 + rnd.NextDouble() * 0.06);
+                }
+                else
+                {
+                    sitBlinkChained = false;
+                    nextSitBlink = now.AddSeconds(4.0 + rnd.NextDouble() * 5.5);
+                }
             }
         }
 
@@ -513,9 +545,9 @@ namespace XiaoxiaoZhuochong
         private double AffChatterScale()
         {
             int tier = AffTier();
-            if (tier == 0) return 1.8;      // 闹脾气，话少
-            if (tier == 1) return 1.15;
-            return 0.5;                     // 好感满档：话变多
+            if (tier == 0) return 1.5;      // 闹脾气，话少
+            if (tier == 1) return 1.1;
+            return 0.65;                    // 好感满档也不吵，只是稍微多一点
         }
 
     }

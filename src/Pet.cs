@@ -77,8 +77,8 @@ namespace XiaoxiaoZhuochong
         private const double SIT_FRAME_MS = 1000.0 / 24.0;
         private static readonly string[] SitDownFrames = Seq("sit_", 60);
         private static readonly string[] SitUpFrames = Seq("up_", 66);
-        // 坐姿常态图单独一张，不跟着序列一起还掉
-        private static readonly string[] SitIdleGroup = new string[] { "sitidle" };
+        // 坐姿常态：睁眼 / 闭眼两张，坐定后随机眨；不跟着坐下序列一起还掉
+        private static readonly string[] SitIdleGroup = new string[] { "sitidle", "sitidle_blink" };
         private static readonly string[] SitReadyGroup = Concat(SitDownFrames, SitIdleGroup);
 
         private static string[] Seq(string prefix, int n)
@@ -263,6 +263,10 @@ private double hungerBase = 22.0;
         private DateTime blinkUntil = DateTime.MinValue;
         private DateTime nextBlink = DateTime.MinValue;
         private bool blinkChained;
+        // 坐姿常态眨眼：和站立用同一套节奏，但单独计时，避免切姿态时串帧
+        private DateTime sitBlinkUntil = DateTime.MinValue;
+        private DateTime nextSitBlink = DateTime.MinValue;
+        private bool sitBlinkChained;
         // 眯眼笑：偶尔一段 1.6 秒的弯眼睛表情（原画的 blink 帧，整身略有差异，所以停久一点才不闪）
         private DateTime smileUntil = DateTime.MinValue;
         private DateTime nextSmile = DateTime.MinValue;
@@ -374,7 +378,7 @@ private double hungerBase = 22.0;
             Log("boot " + AppInfo.Version + " " + Environment.OSVersion.VersionString);
             nextBlink = now.AddSeconds(2.5 + rnd.NextDouble() * 3);
             nextSmile = now.AddSeconds(18 + rnd.NextDouble() * 20);
-            nextChatter = now.AddSeconds(12 + rnd.NextDouble() * 15);
+            nextChatter = now.AddSeconds(45 + rnd.NextDouble() * 30);
             nextToy = now.AddSeconds(130 + rnd.NextDouble() * 110);
             nextWalk = now.AddSeconds(38 + rnd.NextDouble() * 55);
             if (DebugOn)

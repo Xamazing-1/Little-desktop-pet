@@ -205,7 +205,7 @@ namespace XiaoxiaoZhuochong
             // 坐/起两段是一次性序列，按时间取帧；坐定后停在一张常态图上
             if (state == St.SitDown) return SeqFrameAt(SitDownFrames);
             if (state == St.SitUp) return SeqFrameAt(SitUpFrames);
-            if (state == St.SitIdle) return "sitidle";
+            if (state == St.SitIdle) return now < sitBlinkUntil ? "sitidle_blink" : "sitidle";
 
             int tier = AffTier();
             if (dragging && tier == 0) return "cling";      // 拉她也不动，死抓住地面
@@ -325,14 +325,17 @@ namespace XiaoxiaoZhuochong
             Log("release " + prefix + " n=" + drop.Count + " left=" + frames.Count);
             UpdateTrayTip();
             // 主动回收一次：默认 GC 不会立刻把刚放掉的几十 MB 还给系统，工作集会停在动作峰值上。
-            // 只在动作结束（一分钟最多一两次）时做，且是阻塞式完整回收，不会在动作中途卡帧。
-            try
+            // 放到后台线程做，避免像以前那样在坐起/站起的切换帧上阻塞十几毫秒。
+            System.Threading.Tasks.Task.Run(delegate
             {
-                GC.Collect(2, GCCollectionMode.Forced, true, true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(2, GCCollectionMode.Forced, true, true);
-            }
-            catch { }
+                try
+                {
+                    GC.Collect(2, GCCollectionMode.Forced, true, true);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(2, GCCollectionMode.Forced, true, true);
+                }
+                catch { }
+            });
         }
 
         // 动作要用的帧没就绪时先排进队列（并给一句提示），等预取完成后的那一帧再执行

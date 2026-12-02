@@ -101,8 +101,11 @@ namespace XiaoxiaoZhuochong
         {
             if (!cfg.Chatter) return;
             if (now < nextChatter) return;
-            double interval = cfg.ChatterInterval * (0.78 + rnd.NextDouble() * 0.5) * AffChatterScale();
-            nextChatter = now.AddSeconds(Math.Max(12.0, interval));
+            double interval = cfg.ChatterInterval * (0.78 + rnd.NextDouble() * 0.5) * AffChatterScale() * 1.9;
+            nextChatter = now.AddSeconds(Math.Max(35.0, interval));
+
+            // 自动说话再减三成：这一轮只排下一次，不开口
+            if (rnd.NextDouble() < 0.30) return;
 
             if (state == St.Crying || state == St.AskHug || state == St.Hug) return;
             if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return;
