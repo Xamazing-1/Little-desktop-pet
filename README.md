@@ -91,7 +91,7 @@ pwsh -NoProfile -File src\tests\run_tests.ps1
 | `study_minutes` | 默认看书时长（1~120） |
 | `affection` | 好感度 0~200 |
 | `autostart` | 开机自启（写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`） |
-| `[ai] chat_panel` | 启动时是否摆出对话面板（1/0，默认 1） |
+| `[ai] chat_panel` | 启动时是否摆出对话面板（1/0，默认 0，右键唤出） |
 | `[ai] ai_model` | 指定 `models\` 下的 gguf 文件名，空 = 取第一个 |
 | `[ai]` 其它 | llama-server 参数写死在 `AiEngine.cs`（端口 18099、ctx 4096、`-ngl 99`） |
 
