@@ -323,8 +323,18 @@ namespace XiaoxiaoZhuochong
         private void UpdateShadowForPose()
         {
             if (shadowOval == null) return;
-            shadowOval.Width = IsSitState() ? Math.Max(70.0, charSize * 0.86) : Math.Max(50.0, charW * 0.72);
+            bool sit = IsSitState();
+            shadowOval.Width = sit ? Math.Max(70.0, charSize * 0.86) : Math.Max(50.0, charW * 0.72);
             shadowOval.Height = Math.Max(9.0, charSize * 0.048);
+            // 坐姿的脚是向前摊开的，按站立那套底边对齐会让影子落在脚下面、离坐着的身体太远；
+            // 用位移把影子往上收 0.085×charSize，正好把到身体的间距压到原来的三分之一左右。
+            TranslateTransform sh = shadowOval.RenderTransform as TranslateTransform;
+            if (sh == null)
+            {
+                sh = new TranslateTransform();
+                shadowOval.RenderTransform = sh;
+            }
+            sh.Y = sit ? -charSize * 0.085 : 0;
         }
 
         // 进出坐姿时窗口宽度换档：以底边中点为准，人物不会横跳
