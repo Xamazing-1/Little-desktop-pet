@@ -1,10 +1,10 @@
-﻿# 小小桌宠 · XiaoXiao Desktop Pet · v1.1.0
+# 小小桌宠 · XiaoXiao Desktop Pet · v1.1.1
 
-一只常驻 Windows 桌面的 2D 桌面宠物。用系统自带的 .NET Framework 4.8 + csc 编译，**不需要 Visual Studio、不需要 SDK、零第三方依赖、不联网、不读其它进程内存、无广告**。v1.1.0 起可以在她脚下的对话框里打字聊天，模型完全跑在本机（llama.cpp + DeepSeek-R1-Distill-Qwen-7B），不经过任何云端接口。
+一只常驻 Windows 桌面的 2D 桌面宠物。用系统自带的 .NET Framework 4.8 + csc 编译，**不需要 Visual Studio、不需要 SDK、零第三方依赖、不联网、不读其它进程内存、无广告**。v1.1.0 起可以在她脚下的输入条里打字聊天，模型完全跑在本机（llama.cpp + DeepSeek-R1-Distill-Qwen-7B），不经过任何云端接口。
 
 ![待机 / 走路 / 抱小狐狸](docs/preview.png)
 
-![脚下的对话面板](docs/preview_chat.png)
+![头顶气泡回答 + 脚下输入条](docs/preview_chat.png)
 
 ![27 帧行走循环](docs/walk.gif)
 
@@ -16,6 +16,7 @@
 | v1.0.1 | 在 v1.0.0 基础上收口发布：纯逻辑层 `PetLogic` + 230 条单元测试、慢帧与交互计数指标、开发与测试指南、版本号统一到 `src/Version.cs` |
 | **v1.0.2** | 走路贴边优化：按身体外沿算边界、提前 0.35 秒平滑刹停、原地转身 0.34 秒再迈步，不再边滑边翻面 |
 | **v1.1.0** | 新增可输入的蕾丝对话框（贴在角色下端），接入本地 DeepSeek-R1-Distill-Qwen-7B（llama.cpp sidecar，流式 SSE）；对话纯逻辑抽出 `ChatLogic` 并补 43 条断言 |
+| **v1.1.1** | 对话交互重排：回答不再占面板，改到头顶语音气泡（72 字、停留 12 秒）；面板收成 260×119 输入条，输入框 112×42、字号 21、文字水平垂直居中 |
 
 ## 特性
 
@@ -29,12 +30,12 @@
 - **全屏自动让位**：前台窗口铺满屏幕（全屏视频/游戏/PPT）时自动取消置顶压到下面，结束后自己回来。
 - **稳定性**：每个动画模块独立 try + 熔断 5 秒、累计 30 次异常整体降级（只留托盘）、配置坏文件隔离、`error.log` 1MB 轮转、托盘「运行状态 / 重新运行」。
 - **单实例**：`XiaoxiaoZhuochong.SingleInstance` 互斥量，重复双击只会把已有那只叫出来。
-- **对话面板（v1.1.0）**：脚下压着一块蕾丝对话框（用户自制素材，962×440 裁掉水印后缩到 300×137 DIP），点输入行打字、回车发送、Esc 收起；面板随她走动实时跟随，底边贴着她的脚、横向居中并夹在工作区内。
+- **对话输入条（v1.1.1）**：脚下压着一条蕾丝输入条（用户自制素材，962×440 裁掉水印后缩到 260×119 DIP），输入框 112×42 DIP、字号 21、文字水平垂直居中；回车发送、Esc 收起，面板随她走动实时跟随。
 - **本地模型（v1.1.0）**：第一次说话时拉起 `runtime\llama\llama-server.exe`（b12919 Vulkan 构建，`-ngl 99 -c 4096 --jinja`），通过 `127.0.0.1:18099` 的 OpenAI 兼容接口流式取字；模型 `models\*.gguf`（Q4_K_M 约 4.4 GB）。退出桌宠时一起 kill，不留后台进程。
 
 ## 快速开始
 
-**直接用**：`小小桌宠.exe` 和 `assets` 目录放在一起，双击运行（或运行安装程序 `小小桌宠_安装程序_v1.1.0.exe`）。第一次启动出现在屏幕右下角。
+**直接用**：`小小桌宠.exe` 和 `assets` 目录放在一起，双击运行（或运行安装程序 `小小桌宠_安装程序_v1.1.1.exe`）。第一次启动出现在屏幕右下角。
 想用对话功能，再把 `models\DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf` 与 `runtime\llama\` 放到 exe 同级（安装包不含这两个，见 `使用说明.txt` 第八节）。
 
 **自己编译**（Windows 10/11 x64，系统自带 .NET Framework 4.8）：
@@ -103,7 +104,7 @@ pwsh -NoProfile -File src\tests\run_tests.ps1
 │  ├─ ChatLogic.cs         对话纯逻辑（人设/请求 JSON/SSE 解析/去思考段，可单测）
 │  ├─ AiEngine.cs          llama-server 进程管理（找模型、启动、健康检查、kill）
 │  ├─ Pet.cs               主窗口：字段、构造、Tick、鼠标输入
-│  ├─ Pet.Chat.cs          对话面板（无边框透明窗、输入框、流式上屏、跟随定位）
+│  ├─ Pet.Chat.cs          对话输入条（无边框透明窗、输入框、头顶气泡回话、跟随定位）
 │  ├─ Pet.State.cs         状态机与数值（喂饭/看书/摸头/好感/饥饿）
 │  ├─ Pet.State.cs         状态机与数值（喂饭/看书/摸头/好感/饥饿）
 │  ├─ Pet.Motion.cs        运动（走路、转身、停靠）
@@ -124,7 +125,7 @@ pwsh -NoProfile -File src\tests\run_tests.ps1
 │  ├─ body_v1/            59 张 640 宽角色帧 + frames.txt 热区表
 │  ├─ fonts/              站酷快乐体 + OFL 授权原文
 │  ├─ fx/puff.png         云泡、热气的软光斑
-│  ├─ ui/dialog_panel.png 蕾丝对话框背景（962×440 原图直出，程序里缩放到 300×137）
+│  ├─ ui/dialog_panel.png 蕾丝输入条背景（962×440 原图直出，程序里缩放到 260×119）
 │  └─ tray.ico            窗口 / 托盘图标
 ├─ models/                 本地模型（不进仓库/安装包，用户自备）
 ├─ runtime/llama/          llama.cpp b12919 运行时（同上）

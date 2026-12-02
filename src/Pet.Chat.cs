@@ -1,12 +1,10 @@
 // 小小桌宠 · 对话面板（本地 DeepSeek-R1-Distill-Qwen-7B）
-// 面板用的是一张画好的蕾丝对话框（assets\ui\dialog_panel.png），贴在角色下端三分之一处，
-// 里面只有两样东西：上面是她刚说的话，下面是一行输入框。回车发送，Esc 收起。
-// 模型由 AiEngine 拉起的 llama-server 提供，OpenAI 兼容接口，流式返回。
+// 面板用的是一张画好的蕾丝对话框（assets\ui\dialog_panel.png），贴在角色下端。
+// v1.1.1：面板收成一条"输入条"——回答改到头顶的语音气泡里，面板里只留一个居中的大号输入框。
+// 模型由 AiEngine 拉起的 llama-server 提供，OpenAI 兼容接口，流式收字、整段上气泡。
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -22,18 +20,19 @@ namespace XiaoxiaoZhuochong
 {
     internal sealed partial class PetWindow
     {
-        private const double ChatW = 300.0;
-        private const double ChatH = 137.0;
+        private const double ChatW = 260.0;
+        private const double ChatH = 119.0;
+        // 输入框：宽度约为原来的一半；字号翻倍；文字在框里上下左右都居中
+        private const double InputW = 112.0;
+        private const double InputH = 42.0;
+        private const double InputFont = 21.0;
 
         private Window chatWin;
         private TextBox chatInput;
-        private TextBlock chatReply;
         private TextBlock chatHint;
         private bool chatBusy;
         private bool closingApp;     // 真退出时置位，否则对话框的 Closing 会被拦下
         private readonly List<ChatTurn> chatHistory = new List<ChatTurn>();
-        private StringBuilder chatBuffer = new StringBuilder();
-        private DateTime chatPushAt = DateTime.MinValue;
 
         // ------------------------------------------------------------ 面板
 
@@ -80,55 +79,43 @@ namespace XiaoxiaoZhuochong
             art.Stretch = Stretch.Fill;
             host.Children.Add(art);
 
-            // 内层：只占奶油色纸面，四周留出蕾丝边
+            // 内层只占奶油色纸面；输入框整块居中，上下留白对称
             Grid inner = new Grid();
-            inner.Margin = new Thickness(37, 22, 37, 17);
-            inner.RowDefinitions.Add(new RowDefinition());
-            inner.RowDefinitions.Add(new RowDefinition { Height = new GridLength(26) });
+            inner.Margin = new Thickness(32, 19, 32, 15);
 
-            Border replyBox = new Border();
-            replyBox.ClipToBounds = true;
-            replyBox.Padding = new Thickness(2, 0, 2, 2);
-            chatReply = new TextBlock();
-            chatReply.FontFamily = new FontFamily("Microsoft YaHei UI");
-            chatReply.FontSize = 9.5;
-            chatReply.LineHeight = 13.2;
-            chatReply.Foreground = new SolidColorBrush(Color.FromRgb(84, 96, 122));
-            chatReply.TextWrapping = TextWrapping.Wrap;
-            chatReply.VerticalAlignment = VerticalAlignment.Bottom;   // 字多了就顶出去，看到的永远是最新几行
-            replyBox.Child = chatReply;
-            Grid.SetRow(replyBox, 0);
-            inner.Children.Add(replyBox);
-
-            Grid inputRow = new Grid();
             chatHint = new TextBlock();
-            chatHint.Text = "和我说点什么…";
+            chatHint.Text = "说点什么…";
             chatHint.FontFamily = new FontFamily("Microsoft YaHei UI");
-            chatHint.FontSize = 10.5;
+            chatHint.FontSize = InputFont;
             chatHint.Foreground = new SolidColorBrush(Color.FromRgb(150, 160, 180));
+            chatHint.Width = InputW;
+            chatHint.TextAlignment = TextAlignment.Center;
             chatHint.VerticalAlignment = VerticalAlignment.Center;
-            chatHint.Margin = new Thickness(3, 0, 0, 1);
+            chatHint.HorizontalAlignment = HorizontalAlignment.Center;
             chatHint.IsHitTestVisible = false;
-            inputRow.Children.Add(chatHint);
+            inner.Children.Add(chatHint);
 
             chatInput = new TextBox();
             chatInput.FontFamily = new FontFamily("Microsoft YaHei UI");
-            chatInput.FontSize = 10.5;
+            chatInput.FontSize = InputFont;
             chatInput.Foreground = new SolidColorBrush(Color.FromRgb(62, 74, 98));
             chatInput.CaretBrush = new SolidColorBrush(Color.FromRgb(90, 110, 150));
             chatInput.Background = Brushes.Transparent;
             chatInput.BorderThickness = new Thickness(0);
-            chatInput.Padding = new Thickness(2, 4, 2, 0);
+            chatInput.Padding = new Thickness(0);
+            chatInput.Width = InputW;
+            chatInput.Height = InputH;
+            chatInput.HorizontalAlignment = HorizontalAlignment.Center;
+            chatInput.VerticalAlignment = VerticalAlignment.Center;
+            chatInput.TextAlignment = TextAlignment.Center;          // 水平居中
+            chatInput.VerticalContentAlignment = VerticalAlignment.Center;  // 垂直居中
             chatInput.MaxLength = ChatLogic.MaxUserChars;
-            chatInput.VerticalContentAlignment = VerticalAlignment.Center;
             chatInput.TextChanged += delegate
             {
                 chatHint.Visibility = chatInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             };
             chatInput.KeyDown += OnChatKeyDown;
-            inputRow.Children.Add(chatInput);
-            Grid.SetRow(inputRow, 1);
-            inner.Children.Add(inputRow);
+            inner.Children.Add(chatInput);
 
             host.Children.Add(inner);
             chatWin.Content = host;
@@ -171,20 +158,19 @@ namespace XiaoxiaoZhuochong
             else { ShowChat(); Say("我在听，说吧～", 3.0); }
         }
 
-        // 面板贴在角色下端三分之一：横向以她为中心，纵向从 60% 身高处开始
+        // 面板贴在角色下端：底边贴着她的脚，横向以她为中心，碰到屏幕边按工作区夹住
         private void UpdateChatFollow(bool force)
         {
             if (chatWin == null || !chatWin.IsVisible) return;
             Rect wa = SystemParameters.WorkArea;
-            // 面板底边贴着她的脚：整块正好落在"角色下端"那一截，往上盖住腿和裙摆，
-            // 头还露在外面。横向以她为中心，按工作区夹住，避免贴边时被屏幕切掉。
             double charTop = Top + Height - charSize;
             double l = Left + Width * 0.5 - ChatW * 0.5;
             double t = charTop + charSize - ChatH;
             l = Math.Max(wa.Left + 4, Math.Min(l, wa.Right - ChatW - 4));
             t = Math.Max(wa.Top + 4, Math.Min(t, SystemParameters.PrimaryScreenHeight - ChatH - 2));
             if (force || Math.Abs(chatWin.Left - l) > 0.5 || Math.Abs(chatWin.Top - t) > 0.5)
-            {                chatWin.Left = l;
+            {
+                chatWin.Left = l;
                 chatWin.Top = t;
             }
         }
@@ -201,10 +187,10 @@ namespace XiaoxiaoZhuochong
             chatInput.Clear();
             chatInput.IsEnabled = false;
             chatBusy = true;
-            chatBuffer.Length = 0;
-            chatReply.Text = "";
             chatHint.Visibility = Visibility.Collapsed;
-            chatReply.Text = "（正在叫醒本地模型…第一次大约 30~60 秒）";
+
+            // 面板里不再显示回复，状态和回答都走头顶气泡
+            Say("（让我醒一醒…）", 20.0);
 
             chatHistory.Add(new ChatTurn("user", text));
             lastMove = now;
@@ -219,17 +205,12 @@ namespace XiaoxiaoZhuochong
             string err;
             if (!AiEngine.EnsureStarted(out err))
             {
-                PostChat(delegate
-                {
-                    chatReply.Text = err;
-                    chatBusy = false;
-                    chatInput.IsEnabled = true;
-                    chatInput.Focus();
-                });
+                FinishChat(err);
                 return;
             }
 
-            PostChat(delegate { chatReply.Text = "（她托着腮想了一下…）"; });
+            // 后台线程不能碰控件，气泡更新交回 UI 线程
+            PostChat(delegate { Say("（她托着腮想了一下…）", 20.0); });
 
             ChatTurn[] history = ChatLogic.TrimHistory(chatHistory.ToArray(), ChatLogic.MaxHistoryTurns);
             // 最后一条是刚才那句 user，已经在 JSON 末尾单独拼，历史里去掉它
@@ -264,37 +245,18 @@ namespace XiaoxiaoZhuochong
                     string line;
                     while ((line = sr.ReadLine()) != null)
                     {
-                        if (ChatLogic.IsDone(line))
-                        {
-                            string done = ChatLogic.StripThink(full.ToString());
-                            string shown = ChatLogic.Shorten(done, 140);
-                            PostChat(delegate
-                            {
-                                chatReply.Text = shown.Length == 0 ? "（这次没想出什么…）" : shown;
-                                chatBusy = false;
-                                chatInput.IsEnabled = true;
-                                chatInput.Focus();
-                                if (shown.Length > 0)
-                                {
-                                    chatHistory.Add(new ChatTurn("assistant", shown));
-                                    Say(ChatLogic.Shorten(shown, 26), 6.0);
-                                }
-                            });
-                            return;
-                        }
+                        if (ChatLogic.IsDone(line)) break;
                         string piece = ChatLogic.SseContent(line);
-                        if (piece.Length == 0) continue;
-                        full.Append(piece);
-                        // 节流：40ms 内只推一次，避免每个字都触发一次布局
-                        if ((DateTime.Now - chatPushAt).TotalMilliseconds >= 60)
-                        {
-                            chatPushAt = DateTime.Now;
-                            string show = ChatLogic.StripThink(full.ToString());
-                            if (show.Length == 0) continue;      // 还在思考段里：保留"托着腮想"那行字
-                            PostChat(delegate { chatReply.Text = show; });
-                        }
+                        if (piece.Length > 0) full.Append(piece);
                     }
                 }
+
+                string done = ChatLogic.StripThink(full.ToString());
+                // 气泡最多约 5 行（320 宽 / 15 号字），72 字以内最稳（4 行）
+                string shown = ChatLogic.Shorten(done, 72);
+                if (shown.Length == 0) { FinishChat("（这次没想出什么…）"); return; }
+                chatHistory.Add(new ChatTurn("assistant", shown));
+                FinishChat(shown);
             }
             catch (WebException wex)
             {
@@ -316,25 +278,25 @@ namespace XiaoxiaoZhuochong
                 }
                 catch { }
                 Log("ai err " + wex.Status + " " + wex.Message);
-                PostChat(delegate
-                {
-                    chatReply.Text = msg;
-                    chatBusy = false;
-                    chatInput.IsEnabled = true;
-                    chatInput.Focus();
-                });
+                FinishChat(msg);
             }
             catch (Exception ex)
             {
                 Log("ai fail " + ex.Message);
-                PostChat(delegate
-                {
-                    chatReply.Text = "出了点问题：" + ex.Message;
-                    chatBusy = false;
-                    chatInput.IsEnabled = true;
-                    chatInput.Focus();
-                });
+                FinishChat("出了点问题：" + ex.Message);
             }
+        }
+
+        /// <summary>把回答顶到头顶气泡，并把输入框还给她。</summary>
+        private void FinishChat(string text)
+        {
+            PostChat(delegate
+            {
+                Say(ChatLogic.Shorten(text, 72), 12.0);
+                chatBusy = false;
+                chatInput.IsEnabled = true;
+                chatInput.Focus();
+            });
         }
 
         private void PostChat(Action a)
