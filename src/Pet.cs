@@ -332,6 +332,7 @@ private double hungerBase = 22.0;
         {
             cfg = Settings.Load(ConfigPath);
             AiEngine.PreferredModel = cfg.AiModel ?? "";
+            InitChatData();
             LoadFrames();
             LoadPuff();
 
@@ -460,6 +461,15 @@ private double hungerBase = 22.0;
                 Say("下来啦，我就在这儿陪着你 (｡･ω･｡)ﾉ", 5.0);
 
             if (cfg.ChatPanel) ShowChat();     // 上次开着，这次也开着
+            if (DebugOn)
+            {
+                try
+                {
+                    string flag = File.ReadAllText(Path.Combine(AppDir, "debug.flag"));
+                    if (flag.IndexOf("chattest", StringComparison.OrdinalIgnoreCase) >= 0) ShowChat();
+                }
+                catch { }
+            }
         }
 
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)

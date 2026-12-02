@@ -400,7 +400,7 @@ namespace XiaoxiaoZhuochong
             if (notify == null) return;
             int need = FrameNames.Length - WalkFrames.Length - ToyFrames.Length;
             notify.Text = frames.Count >= need
-                ? "小小桌宠 · 图鲸鲸"
+                ? "小小桌宠 · " + ChatPersona.SafePetName(profile.PetName)
                 : "小小桌宠 · 正在准备素材 " + frames.Count + "/" + need;
         }
 
@@ -450,8 +450,21 @@ namespace XiaoxiaoZhuochong
             WF.ContextMenuStrip m = new WF.ContextMenuStrip();
             m.ShowImageMargin = false;
 
+            // 对话与人设收进同一个子菜单：说话、名字、称呼、人设、记忆和清理都在这里
+            WF.ToolStripMenuItem talk = new WF.ToolStripMenuItem("对话与人设");
             chatMenuItem = (WF.ToolStripMenuItem)Mi("和她说说话…", delegate { ChatMenuClick(); });
-            m.Items.Add(chatMenuItem);
+            talk.DropDownItems.Add(chatMenuItem);
+            talk.DropDownItems.Add(Sep());
+            talk.DropDownItems.Add(Mi("名字设定…", delegate { BeginProfileEdit("name"); }));
+            talk.DropDownItems.Add(Mi("称呼设定…", delegate { BeginProfileEdit("user"); }));
+            talk.DropDownItems.Add(Mi("人设设定…", delegate { BeginProfileEdit("persona"); }));
+            talk.DropDownItems.Add(Sep());
+            talk.DropDownItems.Add(Mi("查看记住了什么", delegate { ShowMemoryCount(); }));
+            talk.DropDownItems.Add(Mi("清除聊天记录（含记忆）", delegate { ClearChatData(); }));
+            talk.DropDownItems.Add(Mi("清理缓存", delegate { ClearCache(); }));
+            talk.DropDownItems.Add(Sep());
+            talk.DropDownItems.Add(Mi("重新进行初次设定…", delegate { ResetProfile(); }));
+            m.Items.Add(talk);
 
             // 坐下 / 站起：同一时刻只留一个——站着只给「坐下」，坐着只给「站起来」
             sitMenuItem = (WF.ToolStripMenuItem)Mi("让她坐下", delegate { ToggleSit(); });

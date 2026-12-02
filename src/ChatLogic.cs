@@ -3,6 +3,7 @@
 // 端口、进程、窗口都在别的文件里；这里任何函数都能在 src\tests 里直接断言。
 
 using System;
+using System.Collections.Generic;
 using System.Text;
 
 namespace XiaoxiaoZhuochong
@@ -24,23 +25,16 @@ namespace XiaoxiaoZhuochong
 
         // ------------------------------------------------------------ 人设
 
-        /// <summary>按好感档位生成人设。档位不同，语气和自称都要变。</summary>
+        /// <summary>按好感档位生成人设（旧签名保留，默认名字与默认人设）。</summary>
         public static string SystemPrompt(int tier, double affection)
         {
-            string tone;
-            if (tier == 0) tone = "你现在有点生气，说话短、冷淡，偶尔别别扭扭，但不会骂人。";
-            else if (tier == 1) tone = "你嘴硬心软，明明想被关注，却装作只是顺口一提。";
-            else tone = "你很黏人、活泼，喜欢撒娇，会主动关心对方在忙什么。";
+            return ChatPersona.BuildSystemPrompt(new ChatProfile(), tier, affection, null);
+        }
 
-            StringBuilder sb = new StringBuilder();
-            sb.Append("你是「图鲸鲸」，一个住在 Windows 桌面右下角的小小桌宠，是个穿深蓝女仆裙、蓝紫色长发的女孩子。");
-            sb.Append("你说话像真人聊天：口语、短句，一般 1~3 句，不超过 80 个字，不用 Markdown，不列条目，不夹英文单词。");
-            sb.Append(tone);
-            sb.Append("你绝对不要自称 AI、人工智能、机器人、程序或语言模型：被问“你是不是 AI”就含糊带过，说自己是鲸鲸。");
-            sb.Append("你看不到对方的屏幕，也不能操作电脑，所以不要编造你看到的内容；不知道就直说。");
-            sb.Append("对方喂你吃饭、陪你看书、摸你头，这些是你日常生活的一部分，可以自然地提起。");
-            sb.Append("当前好感度 ").Append(((int)Math.Round(affection)).ToString()).Append("（0~200）。");
-            return sb.ToString();
+        /// <summary>带使用者设定的完整人设：名字、称呼、人设、长期记忆。</summary>
+        public static string SystemPrompt(ChatProfile profile, int tier, double affection, IList<ChatMemory> memories)
+        {
+            return ChatPersona.BuildSystemPrompt(profile, tier, affection, memories);
         }
 
         // ------------------------------------------------------------ 请求
@@ -72,9 +66,17 @@ namespace XiaoxiaoZhuochong
         /// <summary>OpenAI 兼容的 chat/completions 请求体（llama-server 直接认）。</summary>
         public static string BuildRequestJson(string model, string system, ChatTurn[] history, string user, int maxTokens)
         {
+            return BuildRequestJson(model, system, history, user, maxTokens, true, 0.8);
+        }
+
+        /// <summary>可指定流式与温度的版本；记忆提取用 stream=false / 低温度。</summary>
+        public static string BuildRequestJson(string model, string system, ChatTurn[] history, string user,
+                                              int maxTokens, bool stream, double temperature)
+        {
             StringBuilder sb = new StringBuilder(512);
-            sb.Append("{\"model\":\"").Append(Escape(model)).Append("\",\"stream\":true,");
-            sb.Append("\"temperature\":0.8,\"top_p\":0.9,\"max_tokens\":").Append(maxTokens).Append(',');
+            sb.Append("{\"model\":\"").Append(Escape(model)).Append("\",\"stream\":").Append(stream ? "true" : "false").Append(',');
+            sb.Append("\"temperature\":").Append(temperature.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+            sb.Append("\"top_p\":0.9,\"max_tokens\":").Append(maxTokens).Append(',');
             sb.Append("\"messages\":[");
             sb.Append("{\"role\":\"system\",\"content\":\"").Append(Escape(system)).Append("\"}");
             if (history != null)
@@ -185,6 +187,22 @@ namespace XiaoxiaoZhuochong
             int q = body.IndexOf('"', colon + 1);
             if (q < 0) return "";
             return ReadJsonString(body, q);
+        }
+
+        /// <summary>非流式响应里取 choices[0].message.content；取不到返回空串。</summary>
+        public static string ResponseContent(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return "";
+            int m = body.IndexOf("\"message\"", StringComparison.Ordinal);
+            int from = m >= 0 ? m : 0;
+            int c = body.IndexOf("\"content\"", from, StringComparison.Ordinal);
+            if (c < 0) return "";
+            int colon = body.IndexOf(':', c);
+            if (colon < 0) return "";
+            int p = colon + 1;
+            while (p < body.Length && (body[p] == ' ' || body[p] == '\t')) p++;
+            if (p >= body.Length || body[p] != '"') return "";
+            return ReadJsonString(body, p);
         }
 
         // ------------------------------------------------------------ 文本整理

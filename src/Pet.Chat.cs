@@ -169,11 +169,19 @@ namespace XiaoxiaoZhuochong
             if (!chatWin.IsVisible) chatWin.Show();
             chatWin.Topmost = cfg.TopMost;
             try { chatWin.Activate(); chatInput.Focus(); } catch { }
+            // 第一次用对话：先用聊天把她叫醒，问名字、称呼和人设
+            if (!profile.Onboarded && !onboarding) StartOnboarding();
         }
 
         private void HideChat()
         {
             if (chatWin != null && chatWin.IsVisible) chatWin.Hide();
+            // 改设定时直接收起面板，视为放弃这次修改，别让下一句闲聊被当成名字
+            if (editField != null)
+            {
+                editField = null;
+                Say("好吧，这次先不改。", 4.0);
+            }
         }
 
         private void ToggleChat()
@@ -210,14 +218,40 @@ namespace XiaoxiaoZhuochong
             if (text.Length > ChatLogic.MaxUserChars) text = text.Substring(0, ChatLogic.MaxUserChars);
 
             chatInput.Clear();
+            // 初次设定 / 改名字 / 改称呼 / 改人设：这一句只填档案，不送模型
+            if (HandleProfileInput(text))
+            {
+                chatHint.Visibility = Visibility.Visible;
+                try { chatInput.Focus(); Keyboard.Focus(chatInput); } catch { }
+                return;
+            }
+
+            // 明显的外部知识 / 代码 / 文案请求：不送模型，直接用她自己的话挡回去，保证不跑题
+            if (ChatPersona.IsOffTopicRequest(text))
+            {
+                string off = ChatPersona.OffTopicReply(profile);
+                chatHistory.Add(new ChatTurn("user", text));
+                AppendHistory(chatHistory[chatHistory.Count - 1]);
+                chatHistory.Add(new ChatTurn("assistant", off));
+                AppendHistory(chatHistory[chatHistory.Count - 1]);
+                RewriteHistory();
+                Say(off, 10.0);
+                chatHint.Visibility = Visibility.Visible;
+                try { chatInput.Focus(); Keyboard.Focus(chatInput); } catch { }
+                return;
+            }
+
             chatInput.IsEnabled = false;
             chatBusy = true;
             chatHint.Visibility = Visibility.Collapsed;
 
-            // 面板里不再显示回复，状态和回答都走头顶气泡
-            Say("（让我醒一醒…）", 20.0);
+            // 面板里不再显示回复，状态和回答都走头顶气泡；先给她一点“想”的时间
+            Say("（我想一下…）", 20.0);
 
             chatHistory.Add(new ChatTurn("user", text));
+            AppendHistory(chatHistory[chatHistory.Count - 1]);
+            profile.TurnsSinceMemory++;
+            SaveProfile();
             lastMove = now;
             Thread t = new Thread(new ThreadStart(ChatWorker));
             t.IsBackground = true;
@@ -230,12 +264,12 @@ namespace XiaoxiaoZhuochong
             string err;
             if (!AiEngine.EnsureStarted(out err))
             {
-                FinishChat(err);
+                FinishChat(err, false);
                 return;
             }
 
             // 后台线程不能碰控件，气泡更新交回 UI 线程
-            PostChat(delegate { Say("（她托着腮想了一下…）", 20.0); });
+            PostChat(delegate { Say("（我再想想…）", 20.0); });
 
             ChatTurn[] history = ChatLogic.TrimHistory(chatHistory.ToArray(), ChatLogic.MaxHistoryTurns);
             // 最后一条是刚才那句 user，已经在 JSON 末尾单独拼，历史里去掉它
@@ -247,7 +281,7 @@ namespace XiaoxiaoZhuochong
             }
             string user = chatHistory[chatHistory.Count - 1].Content;
             string json = ChatLogic.BuildRequestJson("local",
-                ChatLogic.SystemPrompt(AffTier(), cfg.Affection), history, user, 512);
+                ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, MemorySnapshot()), history, user, 512);
 
             StringBuilder full = new StringBuilder();
             try
@@ -279,9 +313,13 @@ namespace XiaoxiaoZhuochong
                 string done = ChatLogic.StripThink(full.ToString());
                 // 气泡最多约 5 行（320 宽 / 15 号字），72 字以内最稳（4 行）
                 string shown = ChatLogic.Shorten(done, 72);
-                if (shown.Length == 0) { FinishChat("（这次没想出什么…）"); return; }
+                shown = ChatPersona.GuardReply(shown, profile);
+                if (shown.Length == 0) { FinishChat("（这次没想出什么…）", false); return; }
                 chatHistory.Add(new ChatTurn("assistant", shown));
-                FinishChat(shown);
+                AppendHistory(chatHistory[chatHistory.Count - 1]);
+                RewriteHistory();
+                FinishChat(shown, true);
+                MaybeStartMemory();
             }
             catch (WebException wex)
             {
@@ -303,17 +341,17 @@ namespace XiaoxiaoZhuochong
                 }
                 catch { }
                 Log("ai err " + wex.Status + " " + wex.Message);
-                FinishChat(msg);
+                FinishChat(msg, false);
             }
             catch (Exception ex)
             {
                 Log("ai fail " + ex.Message);
-                FinishChat("出了点问题：" + ex.Message);
+                FinishChat("出了点问题：" + ex.Message, false);
             }
         }
 
         /// <summary>把回答顶到头顶气泡，并把输入框还给她。</summary>
-        private void FinishChat(string text)
+        private void FinishChat(string text, bool remember)
         {
             PostChat(delegate
             {
@@ -322,6 +360,7 @@ namespace XiaoxiaoZhuochong
                 chatInput.IsEnabled = true;
                 chatHint.Visibility = chatInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 chatInput.Focus();
+                if (remember) SaveProfile();
             });
         }
 

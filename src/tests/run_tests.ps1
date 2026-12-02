@@ -23,6 +23,7 @@ $files = @(
     (Join-Path $src "Logic.cs"),
     (Join-Path $src "Settings.cs"),
     (Join-Path $src "Lines.cs"),
+    (Join-Path $src "ChatPersona.cs"),
     (Join-Path $src "ChatLogic.cs"),
     (Join-Path $PSScriptRoot "Tests.cs")
 )

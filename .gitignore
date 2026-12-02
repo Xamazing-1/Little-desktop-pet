@@ -1,4 +1,6 @@
 settings.ini
+settings.ini.bak_v3
+data/
 debug.log
 debug.flag
 error.log

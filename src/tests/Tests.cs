@@ -66,6 +66,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestSettings();
             TestLines();
             TestChat();
+            TestPersona();
 
             Console.WriteLine();
             Console.WriteLine("通过 " + passed + " 项，失败 " + failed.Count + " 项");
@@ -346,6 +347,68 @@ namespace XiaoxiaoZhuochong.Tests
             // 错误体：优先取 error.message
             Eq("错误信息取 message", "模型炸了", ChatLogic.ErrorMessage("{\"error\":{\"message\":\"模型炸了\"}}"));
             Eq("错误体不是 JSON 也不炸", "", ChatLogic.ErrorMessage("oops"));
+        }
+
+        // ---------------------------------------------------------------- 人设 / 记忆
+        private static void TestPersona()
+        {
+            ChatProfile p = new ChatProfile();
+            p.PetName = "小蓝";
+            p.UserName = "阿枫";
+            p.Persona = "嘴硬心软，会偷偷关心人";
+            string prompt = ChatLogic.SystemPrompt(p, 2, 120, null);
+            True("自定义名字进人设", prompt.Contains("小蓝"), null);
+            True("自定义称呼进人设", prompt.Contains("阿枫"), null);
+            True("自定义人设进人设", prompt.Contains("嘴硬心软"), null);
+            True("第一人称规则", prompt.Contains("第一人称"), null);
+            True("只聊对方规则", prompt.Contains("只关心") && prompt.Contains("围绕对方"), null);
+            True("不许扩展话题", prompt.Contains("不要主动把话题扩展"), null);
+            True("不自称 AI", prompt.Contains("不要自称") && prompt.Contains("AI"), null);
+            True("思考用我想一下", prompt.Contains("我想一下"), null);
+
+            List<ChatMemory> mem = new List<ChatMemory>();
+            mem.Add(new ChatMemory("2026-12-01 10:00", "对方在做毕业设计，最近常熬夜"));
+            string withMem = ChatLogic.SystemPrompt(p, 2, 120, mem);
+            True("记忆注入人设", withMem.Contains("毕业设计"), null);
+
+            // 记忆解析：编号、项目符号、空行、无、重复都要处理
+            string[] facts = ChatPersona.ParseMemoryLines("1. 对方喜欢喝冰美式\n- 对方养了一只叫团子的猫\n无\n\n对方喜欢喝冰美式");
+            Eq("记忆解析条数", 2, facts.Length);
+            Eq("记忆去掉编号", "对方喜欢喝冰美式", facts[0]);
+            Eq("记忆去掉项目符号", "对方养了一只叫团子的猫", facts[1]);
+
+            List<ChatMemory> merged = ChatPersona.MergeMemories(null, new string[] { "对方喜欢猫", "对方喜欢猫" }, "t");
+            Eq("记忆合并去重", 1, merged.Count);
+            Eq("记忆合并保留正文", "对方喜欢猫", merged[0].Text);
+
+            Eq("9 轮不提取", false, ChatPersona.ShouldRemember(9));
+            Eq("10 轮提取", true, ChatPersona.ShouldRemember(10));
+            Eq("名字空回默认", "图鲸鲸", ChatPersona.SafePetName("  "));
+            Eq("称呼空回你", "你", ChatPersona.SafeUserName(""));
+            Eq("名字截断", 12, ChatPersona.SafePetName("一二三四五六七八九十一二三四").Length);
+            Eq("名字去引号", "小蓝", ChatPersona.SafePetName("「小蓝」"));
+            Eq("记忆补主语", "对方喜欢猫", ChatPersona.NormalizeMemory("喜欢猫", "阿枫"));
+            Eq("记忆我改对方", "对方在准备毕业设计", ChatPersona.NormalizeMemory("我在准备毕业设计", "阿枫"));
+            Eq("记忆不重复加主语", "对方喜欢猫", ChatPersona.NormalizeMemory("对方喜欢猫", "阿枫"));
+
+            // 话题边界：外部知识/代码请求直接挡，讲自己累不挡
+            Eq("代码请求挡掉", true, ChatPersona.IsOffTopicRequest("帮我写一段Python爬虫"));
+            Eq("翻译请求挡掉", true, ChatPersona.IsOffTopicRequest("帮我翻译这句话"));
+            Eq("新闻话题挡掉", true, ChatPersona.IsOffTopicRequest("今天有什么新闻"));
+            Eq("问自己是谁不挡", false, ChatPersona.IsOffTopicRequest("你是谁呀"));
+            Eq("讲自己写代码累不挡", false, ChatPersona.IsOffTopicRequest("我今天写代码写到好累"));
+            Eq("普通关心不挡", false, ChatPersona.IsOffTopicRequest("我今天加班到十点，好累"));
+            True("代码回答被换掉", !ChatPersona.GuardReply("```python\nprint(1)\n```", p).Contains("print"), null);
+            True("自称 AI 被换掉", !ChatPersona.GuardReply("作为一个AI语言模型，我不能……", p).Contains("AI"), null);
+            Eq("正常回答原样", "我陪着你。", ChatPersona.GuardReply("我陪着你。", p));
+
+            // 非流式记忆响应解析
+            string body = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"对方喜欢猫\"}}]}";
+            Eq("非流式取 content", "对方喜欢猫", ChatLogic.ResponseContent(body));
+            Eq("非流式 null 不炸", "", ChatLogic.ResponseContent("{\"choices\":[{\"message\":{\"content\":null}}]}"));
+            string summaryReq = ChatLogic.BuildRequestJson("local", "sys", new ChatTurn[0], "q", 260, false, 0.2);
+            True("记忆请求非流式", summaryReq.Contains("\"stream\":false"), summaryReq);
+            True("记忆请求温度低", summaryReq.Contains("\"temperature\":0.2"), summaryReq);
         }
 
     }
