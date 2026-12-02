@@ -1,4 +1,4 @@
-﻿// 小小桌宠 · 界面与菜单：BuildUi、托盘、右键菜单、缩放、Clamp
+// 小小桌宠 · 界面与菜单：BuildUi、托盘、右键菜单、缩放、Clamp
 // 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
@@ -327,14 +327,14 @@ namespace XiaoxiaoZhuochong
             shadowOval.Width = sit ? Math.Max(70.0, charSize * 0.86) : Math.Max(50.0, charW * 0.72);
             shadowOval.Height = Math.Max(9.0, charSize * 0.048);
             // 坐姿的脚是向前摊开的，按站立那套底边对齐会让影子落在脚下面、离坐着的身体太远；
-            // 用位移把影子往上收 0.085×charSize，正好把到身体的间距压到原来的三分之一左右。
+            // 用位移把影子往上收 0.078×charSize，坐姿裙摆到影子的可见间距约 5px（原来约 52px）。
             TranslateTransform sh = shadowOval.RenderTransform as TranslateTransform;
             if (sh == null)
             {
                 sh = new TranslateTransform();
                 shadowOval.RenderTransform = sh;
             }
-            sh.Y = sit ? -charSize * 0.085 : 0;
+            sh.Y = sit ? -charSize * 0.078 : 0;
         }
 
         // 进出坐姿时窗口宽度换档：以底边中点为准，人物不会横跳
@@ -342,6 +342,8 @@ namespace XiaoxiaoZhuochong
         {
             if (double.IsNaN(Width) || Width <= 0) return;
             double want = Math.Max(PoseAspect() * charSize + 24.0, 300.0);
+            // 窗口宽度多半已经卡在 300 的下限、这次不会变，但坐/站的影子样式仍要跟着换
+            UpdateShadowForPose();
             if (Math.Abs(want - Width) < 0.5) return;
             double prevW = Width;
             Left += (prevW - want) * 0.5;
@@ -584,3 +586,10 @@ namespace XiaoxiaoZhuochong
 
     }
 }
+
+
+
+
+
+
+
