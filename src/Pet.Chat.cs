@@ -295,6 +295,7 @@ namespace XiaoxiaoZhuochong
                 Say(ChatLogic.Shorten(text, 72), 12.0);
                 chatBusy = false;
                 chatInput.IsEnabled = true;
+                chatHint.Visibility = chatInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 chatInput.Focus();
             });
         }
