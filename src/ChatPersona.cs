@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace XiaoxiaoZhuochong
@@ -19,9 +20,35 @@ namespace XiaoxiaoZhuochong
 
     internal sealed class ChatMemory
     {
-        public string Time;
+        public string Time;        // 最近一次提到的时间（显示用）
         public string Text;
-        public ChatMemory(string time, string text) { Time = time; Text = text; }
+        public string FirstSeen;   // 第一次提到
+        public string LastSeen;    // 最近一次提到
+        public string TierStart;   // 进入当前梯度的时间（算 7 天 / 15 天窗口）
+        public int Tier;           // 0=7天级 1=15天级 2=暂时永久级 3=暂时遗忘
+        public int Mentions;       // 累计提到次数
+
+        public ChatMemory(string time, string text)
+        {
+            Time = time;
+            Text = text;
+            FirstSeen = time;
+            LastSeen = time;
+            TierStart = time;
+            Tier = ChatPersona.TierSevenDay;
+            Mentions = 1;
+        }
+
+        public ChatMemory(string lastSeen, string firstSeen, string tierStart, string text, int tier, int mentions)
+        {
+            Time = lastSeen;
+            Text = text;
+            LastSeen = lastSeen;
+            FirstSeen = string.IsNullOrEmpty(firstSeen) ? lastSeen : firstSeen;
+            TierStart = string.IsNullOrEmpty(tierStart) ? FirstSeen : tierStart;
+            Tier = ChatPersona.ClampTier(tier);
+            Mentions = mentions < 1 ? 1 : mentions;
+        }
     }
 
     internal static class ChatPersona
@@ -31,6 +58,210 @@ namespace XiaoxiaoZhuochong
         public const int MemoryEveryTurns = 10;
         public const int MaxMemories = 80;
         public const int MaxMemoryChars = 60;
+
+        // 记忆梯度：7 天级 -> 15 天级 -> 暂时永久级 -> 暂时遗忘（未删除，仍可想起）
+        public const int TierSevenDay = 0;
+        public const int TierFifteenDay = 1;
+        public const int TierPermanent = 2;
+        public const int TierForgotten = 3;
+
+        public const int SevenDayWindow = 7;
+        public const int FifteenDayWindow = 15;
+        public const int PermanentIdleDays = 30;
+        public const int SevenDayPromoteMentions = 3;
+        public const int FifteenDayPromoteMentions = 5;
+        public const int ForgetTriggerCount = 5;
+
+        public static int ClampTier(int tier)
+        {
+            if (tier < TierSevenDay) return TierSevenDay;
+            if (tier > TierForgotten) return TierForgotten;
+            return tier;
+        }
+
+        public static string TierName(int tier)
+        {
+            if (tier == TierSevenDay) return "7天级";
+            if (tier == TierFifteenDay) return "15天级";
+            if (tier == TierPermanent) return "暂时永久级";
+            return "暂时遗忘";
+        }
+
+        public static string FormatTime(DateTime t)
+        {
+            return t.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        }
+
+        public static DateTime ParseTime(string s, DateTime fallback)
+        {
+            if (!string.IsNullOrEmpty(s))
+            {
+                DateTime t;
+                if (DateTime.TryParseExact(s.Trim(), "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out t)) return t;
+                if (DateTime.TryParse(s.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out t)) return t;
+            }
+            return fallback;
+        }
+
+        public static bool IsValidTime(string s)
+        {
+            DateTime t;
+            if (string.IsNullOrEmpty(s)) return false;
+            if (DateTime.TryParseExact(s.Trim(), "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out t)) return true;
+            return DateTime.TryParse(s.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out t);
+        }
+
+        public static int AgeDays(string time, DateTime now)
+        {
+            DateTime t = ParseTime(time, now);
+            double d = (now - t).TotalDays;
+            if (d <= 0) return 0;
+            return (int)Math.Floor(d);
+        }
+
+        /// <summary>7 天级分 7 小级、15 天级分 15 小级；时间越长级别越低。</summary>
+        public static int MemoryLevel(ChatMemory m, DateTime now)
+        {
+            if (m == null) return 0;
+            if (m.Tier == TierPermanent) return 1;
+            if (m.Tier == TierForgotten) return 0;
+            int days;
+            if (m.Tier == TierSevenDay) days = AgeDays(m.FirstSeen, now);
+            else days = AgeDays(m.TierStart, now);
+            if (m.Tier == TierSevenDay)
+            {
+                int lv = SevenDayWindow - days;
+                if (lv < 1) lv = 1;
+                if (lv > SevenDayWindow) lv = SevenDayWindow;
+                return lv;
+            }
+            int lv15 = FifteenDayWindow - days;
+            if (lv15 < 1) lv15 = 1;
+            if (lv15 > FifteenDayWindow) lv15 = FifteenDayWindow;
+            return lv15;
+        }
+
+        /// <summary>越大越先被想起：暂时永久 > 15天级 > 7天级 > 暂时遗忘。</summary>
+        public static int MemoryPriority(ChatMemory m, DateTime now)
+        {
+            if (m == null) return -1;
+            if (m.Tier == TierPermanent) return 1000;
+            if (m.Tier == TierFifteenDay) return 100 + MemoryLevel(m, now);
+            if (m.Tier == TierSevenDay) return 10 + MemoryLevel(m, now);
+            return 0;
+        }
+
+        public static void TouchMemory(ChatMemory m, DateTime now)
+        {
+            if (m == null) return;
+            string t = FormatTime(now);
+            if (m.Tier == TierForgotten)
+            {
+                // 暂时遗忘的事又被提起：重新从 7 天级开始记
+                m.Tier = TierSevenDay;
+                m.FirstSeen = t;
+                m.TierStart = t;
+                m.Mentions = 1;
+            }
+            else
+            {
+                m.Mentions++;
+            }
+            m.LastSeen = t;
+            m.Time = t;
+        }
+
+        /// <summary>按时间推进一个记忆的梯度；过期未晋级的会进入暂时遗忘。</summary>
+        public static void AdvanceMemory(ChatMemory m, DateTime now)
+        {
+            if (m == null) return;
+            if (m.Tier == TierSevenDay)
+            {
+                int days = AgeDays(m.FirstSeen, now);
+                if (m.Mentions >= FifteenDayPromoteMentions && days <= SevenDayWindow)
+                {
+                    // 7 天内就提到 5 次：先升 15 天级，再按新窗口直接升永久
+                    m.Tier = TierFifteenDay;
+                    m.TierStart = FormatTime(now);
+                }
+                else if (m.Mentions >= SevenDayPromoteMentions && days <= SevenDayWindow)
+                {
+                    m.Tier = TierFifteenDay;
+                    m.TierStart = FormatTime(now);
+                }
+                else if (days > SevenDayWindow)
+                {
+                    m.Tier = TierForgotten;
+                }
+            }
+            if (m.Tier == TierFifteenDay)
+            {
+                int days = AgeDays(m.TierStart, now);
+                if (m.Mentions >= FifteenDayPromoteMentions && days <= FifteenDayWindow)
+                {
+                    m.Tier = TierPermanent;
+                    m.TierStart = FormatTime(now);
+                }
+                else if (days > FifteenDayWindow)
+                {
+                    m.Tier = TierForgotten;
+                }
+            }
+            if (m.Tier == TierPermanent && AgeDays(m.LastSeen, now) >= PermanentIdleDays)
+                m.Tier = TierForgotten;
+        }
+
+        /// <summary>清理暂时遗忘：少于 4 件全留；5 件随机删 2；更多按 5x 规则随机删 2x，直到少于 5 件。</summary>
+        public static int CleanupForgotten(IList<ChatMemory> list, Random rng)
+        {
+            if (list == null) return 0;
+            if (rng == null) rng = new Random();
+            int removed = 0;
+            int guard = 0;
+            while (guard++ < 100)
+            {
+                List<int> idx = new List<int>();
+                for (int i = 0; i < list.Count; i++)
+                    if (list[i] != null && list[i].Tier == TierForgotten) idx.Add(i);
+                int n = idx.Count;
+                if (n < ForgetTriggerCount) break;
+
+                int drop;
+                if (n == ForgetTriggerCount) drop = 2;
+                else
+                {
+                    int x = 2;
+                    while (n >= ForgetTriggerCount * x) x++;
+                    drop = 2 * x;
+                }
+                if (drop > n) drop = n;
+
+                // 洗牌后从前往后删，保证随机
+                for (int i = idx.Count - 1; i > 0; i--)
+                {
+                    int j = rng.Next(i + 1);
+                    int tmp = idx[i]; idx[i] = idx[j]; idx[j] = tmp;
+                }
+                List<int> victims = new List<int>();
+                for (int i = 0; i < drop; i++) victims.Add(idx[i]);
+                victims.Sort();
+                for (int i = victims.Count - 1; i >= 0; i--)
+                {
+                    list.RemoveAt(victims[i]);
+                    removed++;
+                }
+            }
+            return removed;
+        }
+
+        public static int AdvanceMemories(IList<ChatMemory> list, DateTime now, Random rng)
+        {
+            if (list == null) return 0;
+            for (int i = 0; i < list.Count; i++) AdvanceMemory(list[i], now);
+            return CleanupForgotten(list, rng);
+        }
 
         /// <summary>把用户输入清成可以落盘、可以进提示词的一行文本。</summary>
         public static string Clean(string s, int max)
@@ -103,16 +334,50 @@ namespace XiaoxiaoZhuochong
             sb.Append("不要机械复述下面记得的事，只在合适的时候自然提起，像真的记得一样。");
             if (memories != null && memories.Count > 0)
             {
-                sb.Append("你记得关于对方的事：");
-                int used = 0;
-                int start = Math.Max(0, memories.Count - 12);
-                for (int i = start; i < memories.Count; i++)
+                DateTime now = DateTime.Now;
+                List<ChatMemory> ordered = new List<ChatMemory>();
+                for (int i = 0; i < memories.Count; i++)
+                    if (memories[i] != null && !string.IsNullOrEmpty(memories[i].Text)) ordered.Add(memories[i]);
+                ordered.Sort(delegate (ChatMemory a, ChatMemory b)
                 {
-                    string m = memories[i] == null ? "" : memories[i].Text;
-                    if (string.IsNullOrEmpty(m)) continue;
-                    if (used + m.Length > 480) break;
-                    sb.Append("（").Append(m).Append("）");
-                    used += m.Length;
+                    int pa = MemoryPriority(a, now);
+                    int pb = MemoryPriority(b, now);
+                    if (pa != pb) return pb.CompareTo(pa);
+                    return string.Compare(b.LastSeen, a.LastSeen, StringComparison.Ordinal);
+                });
+
+                sb.Append("你记得关于对方的事：");
+                List<ChatMemory> active = new List<ChatMemory>();
+                List<ChatMemory> forgotten = new List<ChatMemory>();
+                for (int i = 0; i < ordered.Count; i++)
+                {
+                    if (ordered[i].Tier == TierForgotten) forgotten.Add(ordered[i]);
+                    else active.Add(ordered[i]);
+                }
+
+                int used = 0;
+                int count = 0;
+                int activeBudget = forgotten.Count > 0 ? 360 : 480;
+                for (int i = 0; i < active.Count && count < 12; i++)
+                {
+                    ChatMemory m = active[i];
+                    int need = m.Text.Length;
+                    if (used + need > activeBudget) break;
+                    sb.Append("（").Append(m.Text).Append("）");
+                    used += need;
+                    count++;
+                }
+
+                // 暂时遗忘的条目也保留一小块位置，保证她还能隐约想起
+                int forgotShown = 0;
+                for (int i = 0; i < forgotten.Count && forgotShown < 4; i++)
+                {
+                    string prefix = "隐约记得：";
+                    int need = forgotten[i].Text.Length + prefix.Length;
+                    if (used + need > 480) break;
+                    sb.Append("（").Append(prefix).Append(forgotten[i].Text).Append("）");
+                    used += need;
+                    forgotShown++;
                 }
             }
             sb.Append("当前好感度 ").Append(((int)Math.Round(affection)).ToString()).Append("（0~200）。");
@@ -236,26 +501,123 @@ namespace XiaoxiaoZhuochong
             return s;
         }
 
-        /// <summary>合并新旧记忆：同文去重，新的放后面，超过上限丢最旧的。</summary>
+        // ------------------------------------------------------------ 记忆落盘格式
+
+        /// <summary>一行记忆：最近提到 \t 第一次提到 \t 进入当前级时间 \t 梯度 \t 次数 \t 正文。</summary>
+        public static string FormatMemoryLine(ChatMemory m)
+        {
+            if (m == null || string.IsNullOrEmpty(m.Text)) return "";
+            string text = Clean(m.Text, MaxMemoryChars).Replace("\t", " ");
+            return (m.LastSeen ?? m.Time ?? "") + "\t"
+                + (m.FirstSeen ?? m.LastSeen ?? m.Time ?? "") + "\t"
+                + (m.TierStart ?? m.FirstSeen ?? m.LastSeen ?? m.Time ?? "") + "\t"
+                + ClampTier(m.Tier).ToString(CultureInfo.InvariantCulture) + "\t"
+                + (m.Mentions < 1 ? 1 : m.Mentions).ToString(CultureInfo.InvariantCulture) + "\t"
+                + text;
+        }
+
+        /// <summary>兼容 v1.2.0 的两列旧格式：旧记忆按 7 天级、提到 1 次读入。</summary>
+        public static ChatMemory ParseMemoryLine(string line, DateTime fallback)
+        {
+            if (string.IsNullOrEmpty(line) || line.StartsWith("#")) return null;
+            string[] parts = line.Replace("\r", "").Split('\t');
+            string last = "";
+            string first = "";
+            string tierStart = "";
+            int tier = TierSevenDay;
+            int mentions = 1;
+            string text;
+            if (parts.Length >= 6 && int.TryParse(parts[3], out tier) && int.TryParse(parts[4], out mentions))
+            {
+                last = parts[0];
+                first = parts[1];
+                tierStart = parts[2];
+                text = string.Join("\t", parts, 5, parts.Length - 5);
+            }
+            else if (parts.Length >= 5 && int.TryParse(parts[2], out tier) && int.TryParse(parts[3], out mentions))
+            {
+                // v1.2.1 开发中的五列格式（没有“进入当前级时间”）
+                last = parts[0];
+                first = parts[1];
+                tierStart = first;
+                text = string.Join("\t", parts, 4, parts.Length - 4);
+            }
+            else if (parts.Length >= 2)
+            {
+                last = parts[0];
+                first = last;
+                tierStart = last;
+                text = string.Join("\t", parts, 1, parts.Length - 1);
+            }
+            else
+            {
+                text = line;
+            }
+            text = Clean(text, MaxMemoryChars);
+            if (text.Length < 3) return null;
+            string fb = FormatTime(fallback);
+            if (!IsValidTime(last)) last = fb;
+            if (!IsValidTime(first)) first = last;
+            if (!IsValidTime(tierStart)) tierStart = first;
+            return new ChatMemory(last, first, tierStart, text, tier, mentions);
+        }
+
+        public static int CountTier(IList<ChatMemory> list, int tier)
+        {
+            if (list == null) return 0;
+            int n = 0;
+            for (int i = 0; i < list.Count; i++)
+                if (list[i] != null && list[i].Tier == tier && !string.IsNullOrEmpty(list[i].Text)) n++;
+            return n;
+        }
+
+        /// <summary>合并新旧记忆：同文算再次提到；新条目从 7 天级开始，合并后推进梯度和遗忘清理。</summary>
         public static List<ChatMemory> MergeMemories(IList<ChatMemory> old, string[] incoming, string time)
         {
+            DateTime now = ParseTime(time, DateTime.Now);
             List<ChatMemory> list = new List<ChatMemory>();
             if (old != null)
+            {
                 for (int i = 0; i < old.Count; i++)
-                    if (old[i] != null && !string.IsNullOrEmpty(old[i].Text)) list.Add(old[i]);
+                {
+                    ChatMemory m = old[i];
+                    if (m == null || string.IsNullOrEmpty(m.Text)) continue;
+                    list.Add(new ChatMemory(m.LastSeen ?? m.Time, m.FirstSeen ?? m.Time,
+                        m.TierStart ?? m.FirstSeen ?? m.Time, m.Text, m.Tier, m.Mentions));
+                }
+            }
             if (incoming != null)
             {
+                List<string> seenThisTime = new List<string>();
                 for (int i = 0; i < incoming.Length; i++)
                 {
                     string s = Clean(incoming[i], MaxMemoryChars);
                     if (s.Length < 3) continue;
-                    bool dup = false;
+                    bool duplicateThisTime = false;
+                    for (int k = 0; k < seenThisTime.Count; k++)
+                        if (seenThisTime[k] == s) { duplicateThisTime = true; break; }
+                    if (duplicateThisTime) continue;
+                    seenThisTime.Add(s);
+
+                    ChatMemory hit = null;
                     for (int j = 0; j < list.Count; j++)
-                        if (list[j].Text == s) { dup = true; break; }
-                    if (!dup) list.Add(new ChatMemory(time, s));
+                        if (list[j].Text == s) { hit = list[j]; break; }
+                    if (hit != null) TouchMemory(hit, now);
+                    else list.Add(new ChatMemory(FormatTime(now), FormatTime(now), FormatTime(now), s, TierSevenDay, 1));
                 }
             }
-            while (list.Count > MaxMemories) list.RemoveAt(0);
+            AdvanceMemories(list, now, new Random());
+            while (list.Count > MaxMemories)
+            {
+                int low = 0;
+                int lowp = MemoryPriority(list[0], now);
+                for (int i = 1; i < list.Count; i++)
+                {
+                    int p = MemoryPriority(list[i], now);
+                    if (p < lowp) { low = i; lowp = p; }
+                }
+                list.RemoveAt(low);
+            }
             return list;
         }
     }

@@ -1,7 +1,8 @@
-// 小小桌宠 · 对话档案、长期记忆与清理（v1.2.0）
+// 小小桌宠 · 对话档案、长期记忆与清理（v1.2.1）
+// 记忆按 7 天级 / 15 天级 / 暂时永久级 / 暂时遗忘 四级管理；
 // 档案/记忆/聊天记录都放在 exe 同级的 data\ 下：
 //   data\profile.ini        名字、对使用者的称呼、人设、是否完成初次设定、记忆计数
-//   data\memory.txt         每 10 轮提取一次的长期记忆（一行一条，带时间）
+//   data\memory.txt         每 10 轮提取一次的长期记忆（最近提到 / 第一次 / 进入本级 / 梯度 / 次数 / 正文）
 //   data\chat_history.txt   最近 60 轮对话，重启后还能接上
 // 所有写盘都吞异常并记日志：数据坏了也不该让桌宠起不来。
 
@@ -115,16 +116,16 @@ namespace XiaoxiaoZhuochong
             string[] lines;
             try { lines = ReadAllLinesRetry(memoryPath); }
             catch { return; }
+            DateTime now = DateTime.Now;
             for (int i = 0; i < lines.Length; i++)
             {
-                string line = lines[i];
-                if (string.IsNullOrEmpty(line) || line.StartsWith("#")) continue;
-                int tab = line.IndexOf('\t');
-                string time = tab > 0 ? line.Substring(0, tab) : "";
-                string text = ChatPersona.Clean(tab > 0 ? line.Substring(tab + 1) : line, ChatPersona.MaxMemoryChars);
-                if (text.Length >= 3) memories.Add(new ChatMemory(time, text));
+                ChatMemory m = ChatPersona.ParseMemoryLine(lines[i], now);
+                if (m != null) memories.Add(m);
             }
             while (memories.Count > ChatPersona.MaxMemories) memories.RemoveAt(0);
+            ChatPersona.AdvanceMemories(memories, now, new Random());
+            // 启动时把过期、降级、清理后的状态写回，避免每次启动都重新算一遍
+            SaveMemories();
         }
 
         private void SaveMemories()
@@ -133,14 +134,15 @@ namespace XiaoxiaoZhuochong
             try
             {
                 List<string> lines = new List<string>();
-                lines.Add("# 小小桌宠 · 关于使用者的长期记忆（一行一条，可手动删）");
+                lines.Add("# 小小桌宠 · 关于使用者的长期记忆");
+                lines.Add("# 格式：最近提到 \t 第一次提到 \t 进入本级时间 \t 梯度(0=7天 1=15天 2=暂时永久 3=暂时遗忘) \t 提到次数 \t 正文");
                 lock (memoryGate)
                 {
                     for (int i = 0; i < memories.Count; i++)
                     {
                         ChatMemory m = memories[i];
                         if (m == null || string.IsNullOrEmpty(m.Text)) continue;
-                        lines.Add((m.Time ?? "") + "\t" + ChatPersona.Clean(m.Text, ChatPersona.MaxMemoryChars));
+                        lines.Add(ChatPersona.FormatMemoryLine(m));
                     }
                 }
                 string tmp = memoryPath + ".tmp";
@@ -225,7 +227,11 @@ namespace XiaoxiaoZhuochong
                         memories.AddRange(merged);
                     }
                     SaveMemories();
-                    Log("memory +" + facts.Length + " total=" + merged.Count);
+                    Log("memory +" + facts.Length + " total=" + merged.Count
+                        + " 7d=" + ChatPersona.CountTier(merged, ChatPersona.TierSevenDay)
+                        + " 15d=" + ChatPersona.CountTier(merged, ChatPersona.TierFifteenDay)
+                        + " perm=" + ChatPersona.CountTier(merged, ChatPersona.TierPermanent)
+                        + " forgot=" + ChatPersona.CountTier(merged, ChatPersona.TierForgotten));
                 }
                 profile.TurnsSinceMemory = 0;
                 SaveProfile();
@@ -378,8 +384,23 @@ namespace XiaoxiaoZhuochong
         {
             ChatMemory[] snap = MemorySnapshot();
             if (snap.Length == 0) { Say("我还没记住什么呢，多陪我说说话吧。", 6.0); return; }
-            string last = snap[snap.Length - 1].Text;
-            Say("我记着 " + snap.Length + " 件关于你的事。最近一件是：" + last, 10.0);
+            int seven = ChatPersona.CountTier(snap, ChatPersona.TierSevenDay);
+            int fifteen = ChatPersona.CountTier(snap, ChatPersona.TierFifteenDay);
+            int perm = ChatPersona.CountTier(snap, ChatPersona.TierPermanent);
+            int forgot = ChatPersona.CountTier(snap, ChatPersona.TierForgotten);
+            string last = "";
+            DateTime lastTime = DateTime.MinValue;
+            for (int i = 0; i < snap.Length; i++)
+            {
+                if (snap[i] == null || string.IsNullOrEmpty(snap[i].Text)) continue;
+                DateTime t = ChatPersona.ParseTime(snap[i].LastSeen, DateTime.MinValue);
+                if (string.IsNullOrEmpty(last) || t >= lastTime) { last = snap[i].Text; lastTime = t; }
+            }
+            string s = "我记着 " + snap.Length + " 件关于你的事：7天级 " + seven
+                + " 件、15天级 " + fifteen + " 件、暂时永久 " + perm + " 件";
+            if (forgot > 0) s += "，还有 " + forgot + " 件一时想不太起来";
+            s += "。最近一件是：" + last;
+            Say(s, 12.0);
         }
 
         private void ClearChatData()

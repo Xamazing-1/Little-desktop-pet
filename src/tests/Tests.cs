@@ -67,6 +67,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestLines();
             TestChat();
             TestPersona();
+            TestMemoryTiers();
 
             Console.WriteLine();
             Console.WriteLine("通过 " + passed + " 项，失败 " + failed.Count + " 项");
@@ -409,6 +410,170 @@ namespace XiaoxiaoZhuochong.Tests
             string summaryReq = ChatLogic.BuildRequestJson("local", "sys", new ChatTurn[0], "q", 260, false, 0.2);
             True("记忆请求非流式", summaryReq.Contains("\"stream\":false"), summaryReq);
             True("记忆请求温度低", summaryReq.Contains("\"temperature\":0.2"), summaryReq);
+        }
+
+        // ---------------------------------------------------------------- 记忆梯度
+        private static ChatMemory Mem(string first, string last, int tier, int mentions, string text)
+        {
+            return new ChatMemory(last, first, first, text, tier, mentions);
+        }
+
+        private static ChatMemory MemSince(string first, string tierStart, string last, int tier, int mentions, string text)
+        {
+            return new ChatMemory(last, first, tierStart, text, tier, mentions);
+        }
+
+        private static int TierCount(List<ChatMemory> list, int tier)
+        {
+            return ChatPersona.CountTier(list, tier);
+        }
+
+        private static void TestMemoryTiers()
+        {
+            DateTime now = new DateTime(2026, 12, 10, 12, 0, 0);
+            string today = "2026-12-10 12:00";
+
+            // 首次提到：7 天级，7 个小级别，时间越长优先级越低
+            ChatMemory m = Mem(today, today, ChatPersona.TierSevenDay, 1, "对方喜欢猫");
+            Eq("首次记忆在7天级", ChatPersona.TierSevenDay, m.Tier);
+            Eq("当天是7天级第7小级", 7, ChatPersona.MemoryLevel(m, now));
+            m.FirstSeen = "2026-12-04 12:00";
+            Eq("第6天降到第1小级", 1, ChatPersona.MemoryLevel(m, now));
+            m.FirstSeen = "2026-12-09 12:00";
+            Eq("第1天是第6小级", 6, ChatPersona.MemoryLevel(m, now));
+
+            // 7 天内满 3 次 -> 15 天级
+            m = Mem("2026-12-05 12:00", "2026-12-09 12:00", ChatPersona.TierSevenDay, 2, "对方喜欢猫");
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("7天级2次不升级", ChatPersona.TierSevenDay, m.Tier);
+            m.Mentions = 3;
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("7天级3次升15天级", ChatPersona.TierFifteenDay, m.Tier);
+
+            // 15 天级分 15 个小级；满 5 次 -> 暂时永久级
+            m = Mem("2026-11-30 12:00", "2026-12-09 12:00", ChatPersona.TierFifteenDay, 4, "对方喜欢猫");
+            Eq("15天级第5小级", 5, ChatPersona.MemoryLevel(m, now));
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("15天级4次不升级", ChatPersona.TierFifteenDay, m.Tier);
+            m.Mentions = 5;
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("15天级5次升暂时永久", ChatPersona.TierPermanent, m.Tier);
+
+            // 15 天级的小级别从“进入 15 天级”那天算，不是从第一次提到算
+            m = MemSince("2026-11-01 12:00", "2026-12-09 12:00", "2026-12-09 12:00",
+                ChatPersona.TierFifteenDay, 4, "对方喜欢猫");
+            Eq("15天级按进入时间算级别", 14, ChatPersona.MemoryLevel(m, now));
+            m = MemSince("2026-11-01 12:00", "2026-11-24 12:00", "2026-11-24 12:00",
+                ChatPersona.TierFifteenDay, 4, "对方喜欢猫");
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("15天级窗口按进入时间过期", ChatPersona.TierForgotten, m.Tier);
+
+            // 暂时永久 30 天没提 -> 暂时遗忘
+            m = Mem("2026-10-01 12:00", "2026-11-10 12:00", ChatPersona.TierPermanent, 5, "对方喜欢猫");
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("30天未提进暂时遗忘", ChatPersona.TierForgotten, m.Tier);
+            m = Mem("2026-10-01 12:00", "2026-11-10 12:01", ChatPersona.TierPermanent, 5, "对方喜欢猫");
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("30天内仍保留", ChatPersona.TierPermanent, m.Tier);
+
+            // 7 天 / 15 天窗口过期没晋级 -> 暂时遗忘
+            m = Mem("2026-12-02 12:00", "2026-12-02 12:00", ChatPersona.TierSevenDay, 2, "对方喜欢猫");
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("7天级过期进暂时遗忘", ChatPersona.TierForgotten, m.Tier);
+            m = Mem("2026-11-24 12:00", "2026-11-24 12:00", ChatPersona.TierFifteenDay, 4, "对方喜欢猫");
+            ChatPersona.AdvanceMemory(m, now);
+            Eq("15天级过期进暂时遗忘", ChatPersona.TierForgotten, m.Tier);
+
+            // 暂时遗忘 <4 件：保留，且能被想起
+            List<ChatMemory> few = new List<ChatMemory>();
+            few.Add(Mem(today, today, ChatPersona.TierForgotten, 5, "对方喜欢冰美式"));
+            few.Add(Mem(today, today, ChatPersona.TierForgotten, 5, "对方养了一只叫团子的猫"));
+            int removed = ChatPersona.CleanupForgotten(few, new Random(1));
+            Eq("遗忘少于4件不删", 0, removed);
+            Eq("遗忘少于4件都留着", 2, few.Count);
+            ChatProfile p = new ChatProfile();
+            p.PetName = "小蓝";
+            p.UserName = "阿枫";
+            string prompt = ChatPersona.BuildSystemPrompt(p, 2, 120, few);
+            True("暂时遗忘能被想起", prompt.Contains("冰美式") && prompt.Contains("团子"), prompt);
+            True("遗忘条目带隐约记得", prompt.Contains("隐约记得"), prompt);
+
+            // 活跃记忆很多时，也给暂时遗忘留位置
+            List<ChatMemory> crowded = new List<ChatMemory>();
+            for (int i = 0; i < 12; i++)
+                crowded.Add(Mem(today, today, ChatPersona.TierPermanent, 5, "对方喜欢第" + i + "种东西"));
+            crowded.Add(Mem(today, today, ChatPersona.TierForgotten, 5, "对方忘事甲"));
+            string crowdedPrompt = ChatPersona.BuildSystemPrompt(p, 2, 120, crowded);
+            True("活跃记忆多时仍能想起遗忘", crowdedPrompt.Contains("对方忘事甲"), crowdedPrompt);
+
+            // 5 件随机删 2，剩 3
+            List<ChatMemory> five = new List<ChatMemory>();
+            for (int i = 0; i < 5; i++) five.Add(Mem(today, today, ChatPersona.TierForgotten, 5, "对方的事" + i));
+            List<string> beforeFive = new List<string>();
+            for (int i = 0; i < five.Count; i++) beforeFive.Add(five[i].Text);
+            removed = ChatPersona.CleanupForgotten(five, new Random(2));
+            Eq("遗忘5件删2件", 2, removed);
+            Eq("遗忘5件剩3件", 3, five.Count);
+
+            // 6~9 件：x=2，随机删 4，再按 5 件规则收敛到少于 5
+            List<ChatMemory> nine = new List<ChatMemory>();
+            for (int i = 0; i < 9; i++) nine.Add(Mem(today, today, ChatPersona.TierForgotten, 5, "对方的事" + i));
+            removed = ChatPersona.CleanupForgotten(nine, new Random(3));
+            Eq("遗忘9件删6件", 6, removed);
+            Eq("遗忘9件剩3件", 3, nine.Count);
+            Eq("清理只动遗忘", 0, TierCount(nine, ChatPersona.TierSevenDay));
+
+            // 非遗忘记忆不会被清理
+            List<ChatMemory> mixed = new List<ChatMemory>();
+            for (int i = 0; i < 5; i++) mixed.Add(Mem(today, today, ChatPersona.TierForgotten, 5, "忘事" + i));
+            mixed.Add(Mem(today, today, ChatPersona.TierPermanent, 5, "对方喜欢猫"));
+            ChatPersona.CleanupForgotten(mixed, new Random(4));
+            Eq("清理不动暂时永久", 1, TierCount(mixed, ChatPersona.TierPermanent));
+
+            // 已删除的遗忘记录不能再被想起
+            List<string> leftList = new List<string>();
+            for (int i = 0; i < five.Count; i++) leftList.Add(five[i].Text);
+            string deleted = "";
+            for (int i = 0; i < beforeFive.Count; i++)
+                if (!leftList.Contains(beforeFive[i])) { deleted = beforeFive[i]; break; }
+            string prompt2 = ChatPersona.BuildSystemPrompt(p, 2, 120, five);
+            True("删掉的遗忘记录不进人设", deleted.Length > 0 && !prompt2.Contains(deleted), "删掉：" + deleted + "\n" + prompt2);
+            for (int i = 0; i < leftList.Count; i++)
+                True("留下的遗忘记录仍能想起" + i, prompt2.Contains(leftList[i]), prompt2);
+
+            // 遗忘事件再次被提到：重新从 7 天级开始
+            ChatMemory back = Mem("2026-11-01 12:00", "2026-11-01 12:00", ChatPersona.TierForgotten, 5, "对方喜欢猫");
+            ChatPersona.TouchMemory(back, now);
+            Eq("遗忘再提回7天级", ChatPersona.TierSevenDay, back.Tier);
+            Eq("遗忘再提次数归1", 1, back.Mentions);
+            Eq("遗忘再提重算起点", today, back.FirstSeen);
+
+            // 合并：同一件事反复出现会累加次数并晋级
+            List<ChatMemory> chain = new List<ChatMemory>();
+            chain = ChatPersona.MergeMemories(chain, new string[] { "对方喜欢猫" }, "2026-12-05 12:00");
+            Eq("首次合并在7天级", ChatPersona.TierSevenDay, chain[0].Tier);
+            Eq("首次合并1次", 1, chain[0].Mentions);
+            chain = ChatPersona.MergeMemories(chain, new string[] { "对方喜欢猫" }, "2026-12-06 12:00");
+            chain = ChatPersona.MergeMemories(chain, new string[] { "对方喜欢猫" }, "2026-12-07 12:00");
+            Eq("3次提到升15天级", ChatPersona.TierFifteenDay, chain[0].Tier);
+            Eq("3次提到计数为3", 3, chain[0].Mentions);
+            chain = ChatPersona.MergeMemories(chain, new string[] { "对方喜欢猫" }, "2026-12-08 12:00");
+            chain = ChatPersona.MergeMemories(chain, new string[] { "对方喜欢猫" }, "2026-12-09 12:00");
+            Eq("5次提到升暂时永久", ChatPersona.TierPermanent, chain[0].Tier);
+            Eq("5次提到计数为5", 5, chain[0].Mentions);
+
+            // 落盘格式：新五列 / 旧两列都能读
+            ChatMemory fmt = Mem("2026-12-01 09:00", "2026-12-10 12:00", ChatPersona.TierPermanent, 5, "对方喜欢猫");
+            string line = ChatPersona.FormatMemoryLine(fmt);
+            ChatMemory parsed = ChatPersona.ParseMemoryLine(line, now);
+            Eq("落盘格式梯级", ChatPersona.TierPermanent, parsed.Tier);
+            Eq("落盘格式次数", 5, parsed.Mentions);
+            Eq("落盘格式首次时间", "2026-12-01 09:00", parsed.FirstSeen);
+            Eq("落盘格式正文", "对方喜欢猫", parsed.Text);
+            ChatMemory old = ChatPersona.ParseMemoryLine("2026-12-01 10:00\t对方喜欢冰美式", now);
+            Eq("旧格式按7天级读", ChatPersona.TierSevenDay, old.Tier);
+            Eq("旧格式按1次读", 1, old.Mentions);
+            Eq("旧格式正文", "对方喜欢冰美式", old.Text);
         }
 
     }
