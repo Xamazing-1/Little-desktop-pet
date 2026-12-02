@@ -28,6 +28,8 @@ namespace XiaoxiaoZhuochong
         public int StudyMinutes = 10;
         public bool Autostart = false;
         public double Affection = 60.0;      // 好感度 0~200，初始 60
+        public bool ChatPanel = true;        // 启动时是否把对话面板一起摆出来
+        public string AiModel = "";          // 指定 models\ 下的 gguf 文件名；空 = 取第一个
 
         public static Settings Load(string path)
         {
@@ -68,6 +70,8 @@ namespace XiaoxiaoZhuochong
                                     case "study_minutes": s.StudyMinutes = int.Parse(v, CultureInfo.InvariantCulture); break;
                         case "autostart": s.Autostart = v == "1"; break;
                         case "affection": s.Affection = double.Parse(v, CultureInfo.InvariantCulture); break;
+                        case "chat_panel": s.ChatPanel = v == "1"; break;
+                        case "ai_model": s.AiModel = v; break;
                     }
                 }
                 catch { }
@@ -109,6 +113,11 @@ namespace XiaoxiaoZhuochong
                 "study_minutes=" + StudyMinutes,
                 "autostart=" + (Autostart ? "1" : "0"),
                 "affection=" + Affection.ToString("0.#", CultureInfo.InvariantCulture),
+                "",
+                "[ai]",
+                "# 本地 DeepSeek-R1-Distill-Qwen-7B（llama.cpp）。模型放 exe 同级的 models\\ 下。",
+                "chat_panel=" + (ChatPanel ? "1" : "0"),
+                "ai_model=" + AiModel,
             };
             try { File.WriteAllLines(path, lines); } catch { }
         }

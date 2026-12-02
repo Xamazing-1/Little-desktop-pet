@@ -302,6 +302,7 @@ private double hungerBase = 22.0;
         public PetWindow()
         {
             cfg = Settings.Load(ConfigPath);
+            AiEngine.PreferredModel = cfg.AiModel ?? "";
             LoadFrames();
             LoadPuff();
 
@@ -400,10 +401,15 @@ private double hungerBase = 22.0;
                 Say("……哼。", 4.0);
             else
                 Say("下来啦，我就在这儿陪着你 (｡･ω･｡)ﾉ", 5.0);
+
+            if (cfg.ChatPanel) ShowChat();     // 上次开着，这次也开着
         }
 
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            closingApp = true;
+            HideChat();
+            AiEngine.Stop();            // 把 llama-server 一起带走，别留后台进程
             cfg.X = Left;
             cfg.Y = Top;
             FlushCfg();                 // 退出前把防抖中的改动立刻落盘
@@ -413,6 +419,9 @@ private double hungerBase = 22.0;
 
         private void ExitApp()
         {
+            closingApp = true;
+            HideChat();
+            AiEngine.Stop();
             cfg.X = Left;
             cfg.Y = Top;
             FlushCfg();
@@ -658,6 +667,8 @@ private double hungerBase = 22.0;
             RunModule("particles", modParticles);
             RunModule("text", modText);
             RunModule("bars", modBars);
+
+            UpdateChatFollow(false);    // 她走一步，对话框跟一步
 
             SyncTimerInterval();     // 按"这一帧之后还有没有东西在动"决定下一帧的间隔
 

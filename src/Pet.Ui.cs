@@ -379,6 +379,9 @@ namespace XiaoxiaoZhuochong
             WF.ContextMenuStrip m = new WF.ContextMenuStrip();
             m.ShowImageMargin = false;
 
+            m.Items.Add(Mi("和她说说话…", delegate { ChatMenuClick(); }));
+            m.Items.Add(Sep());
+
             // 所有"让她做点什么"的项都收进「动作」，主菜单只留开关和工具类
             WF.ToolStripMenuItem study = new WF.ToolStripMenuItem("陪她看书");
             int[] minutes = new int[] { 5, 10, 20, 30, 60 };

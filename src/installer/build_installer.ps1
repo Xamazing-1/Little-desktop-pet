@@ -33,6 +33,9 @@ Copy-Item "$Root\使用说明.txt" $Stage
 New-Item -ItemType Directory -Path "$Stage\assets\fx" -Force | Out-Null
 Copy-Item "$Ico" "$Stage\assets\tray.ico"
 Copy-Item "$Root\assets\fx\puff.png" "$Stage\assets\fx\puff.png"
+# 对话面板背景（蕾丝对话框）；本地模型与 llama.cpp 运行时太大，不进安装包，见「使用说明.txt」
+New-Item -ItemType Directory -Path "$Stage\assets\ui" -Force | Out-Null
+Copy-Item "$Root\assets\ui\dialog_panel.png" "$Stage\assets\ui\dialog_panel.png"
 New-Item -ItemType Directory -Path "$Stage\assets\body_v1" -Force | Out-Null
 # 只打包 Pet.cs 里 FrameNames 真正会用到的帧（白名单），body_v1 里多出来的图片一律不进包
 $src = Get-Content "$Root\src\Pet.cs" -Raw -Encoding UTF8

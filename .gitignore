@@ -1,4 +1,11 @@
-﻿settings.ini
-debug.log
 settings.ini
 debug.log
+debug.flag
+error.log
+error.log.1
+# 本地模型与 llama.cpp 运行时：体积太大，不进仓库（放置方法见 使用说明.txt 第八节）
+models/
+runtime/
+*.gguf
+src/installer/payload.zip
+src/installer/uninstall.exe

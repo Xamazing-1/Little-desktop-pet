@@ -65,6 +65,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestClamps();
             TestSettings();
             TestLines();
+            TestChat();
 
             Console.WriteLine();
             Console.WriteLine("通过 " + passed + " 项，失败 " + failed.Count + " 项");
@@ -277,5 +278,75 @@ namespace XiaoxiaoZhuochong.Tests
                 }
             }
         }
+        // ---------------------------------------------------------------- 对话逻辑
+        private static void TestChat()
+        {
+            string open = ((char)60) + "think" + ((char)62);
+            string close = ((char)60) + "/think" + ((char)62);
+
+            // 人设：三档都要提到鲸鲸这个名字，且明确不许自称 AI
+            for (int tier = 0; tier <= 2; tier++)
+            {
+                string sp = ChatLogic.SystemPrompt(tier, 60);
+                True("人设有名字 tier=" + tier, sp.Contains("图鲸鲸"), null);
+                True("人设禁止自称 AI tier=" + tier, sp.Contains("不要自称"), null);
+                True("人设带好感度 tier=" + tier, sp.Contains("60"), null);
+            }
+            True("人设分档语气不同", ChatLogic.SystemPrompt(0, 60) != ChatLogic.SystemPrompt(2, 60), null);
+
+            // JSON 转义：引号、反斜杠、换行都必须转掉，否则请求体直接坏
+            Eq("转义引号", "a\\\"b", ChatLogic.Escape("a\"b"));
+            Eq("转义反斜杠", "a\\\\b", ChatLogic.Escape("a\\b"));
+            Eq("转义换行", "a\\nb", ChatLogic.Escape("a\nb"));
+            Eq("转义控制符", "a\\u0001b", ChatLogic.Escape("a\u0001b"));
+            Eq("中文原样保留", "鲸鲸", ChatLogic.Escape("鲸鲸"));
+
+            // 请求体：system 在最前、user 在最后、历史夹中间
+            ChatTurn[] hist = new ChatTurn[] { new ChatTurn("user", "在吗"), new ChatTurn("assistant", "在呀") };
+            string json = ChatLogic.BuildRequestJson("local", "sys", hist, "你好", 320);
+            True("请求体带 stream", json.Contains("\"stream\":true"), json);
+            True("请求体带 max_tokens", json.Contains("\"max_tokens\":320"), json);
+            True("请求体 system 在前", json.IndexOf("sys") < json.IndexOf("在吗"), json);
+            True("请求体 user 在最后", json.LastIndexOf("你好") > json.LastIndexOf("在呀"), json);
+            True("请求体以 messages 收尾", json.EndsWith("]}"), json);
+
+            // 历史裁剪：只留最近 N 轮，且开头不能是 assistant
+            ChatTurn[] many = new ChatTurn[10];
+            for (int i = 0; i < 10; i++) many[i] = new ChatTurn(i % 2 == 0 ? "user" : "assistant", "t" + i);
+            ChatTurn[] trimmed = ChatLogic.TrimHistory(many, 4);
+            True("历史裁剪长度", trimmed.Length <= 4, "长度 " + trimmed.Length);
+            True("历史裁剪后首条是 user", trimmed[0].Role == "user", trimmed[0].Role);
+            Eq("历史裁剪保留最后一条", "t9", trimmed[trimmed.Length - 1].Content);
+            Eq("空历史不炸", 0, ChatLogic.TrimHistory(new ChatTurn[0], 4).Length);
+
+            // SSE：正常增量、心跳空行、结束标记
+            Eq("SSE 取增量", "你好", ChatLogic.SseContent("data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}"));
+            Eq("SSE 空行不出字", "", ChatLogic.SseContent(""));
+            Eq("SSE 心跳不出字", "", ChatLogic.SseContent(": keep-alive"));
+            Eq("SSE done 不当作内容", "", ChatLogic.SseContent("data: [DONE]"));
+            Eq("SSE content 为 null 不读成 created", "",
+                ChatLogic.SseContent("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null}}],\"created\":1796193764}"));
+            True("IsDone 认 [DONE]", ChatLogic.IsDone("data: [DONE]"), null);
+            True("IsDone 不误判普通行", !ChatLogic.IsDone("data: {\"choices\":[]}"), null);
+            Eq("SSE 带转义换行", "a\nb", ChatLogic.SseContent("data: {\"choices\":[{\"delta\":{\"content\":\"a\\nb\"}}]}"));
+
+            // 思考段清理：成对、未闭合、裸标签三种都要清干净
+            Eq("去掉成对思考段", "答案", ChatLogic.StripThink(open + "想一下" + close + "答案"));
+            Eq("未闭合思考段整段不显示", "", ChatLogic.StripThink(open + "还在想"));
+            Eq("裸结束标签（思考预算 0）", "答案", ChatLogic.StripThink(close + "答案"));
+            Eq("空串不炸", "", ChatLogic.StripThink(null));
+
+            // 缩短：短句原样，长句在标点处截断
+            Eq("短句不动", "好的", ChatLogic.Shorten("好的", 10));
+            Eq("长句在句号处截断", "一二三四五六七。", ChatLogic.Shorten("一二三四五六七。后面的", 9));
+            Eq("没有句号退到逗号", "abc，", ChatLogic.Shorten("abc，defg", 6));
+            Eq("无标点硬截加省略号", "abcdefg…", ChatLogic.Shorten("abcdefghijklmn", 7));
+            Eq("换行压成空格", "a b", ChatLogic.Shorten("a\nb", 10));
+
+            // 错误体：优先取 error.message
+            Eq("错误信息取 message", "模型炸了", ChatLogic.ErrorMessage("{\"error\":{\"message\":\"模型炸了\"}}"));
+            Eq("错误体不是 JSON 也不炸", "", ChatLogic.ErrorMessage("oops"));
+        }
+
     }
 }
