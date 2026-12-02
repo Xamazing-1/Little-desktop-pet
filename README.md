@@ -68,7 +68,7 @@ cmd /c src\build.bat
 
 ```powershell
 pwsh -NoProfile -File src\tests\run_tests.ps1
-# 通过 311 项，失败 0 项 / ALL PASS
+# 通过 323 项，失败 0 项 / ALL PASS
 ```
 
 ## 玩法与状态机
