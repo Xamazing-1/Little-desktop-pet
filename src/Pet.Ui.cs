@@ -323,18 +323,43 @@ namespace XiaoxiaoZhuochong
         private void UpdateShadowForPose()
         {
             if (shadowOval == null) return;
-            bool sit = IsSitState();
-            shadowOval.Width = sit ? Math.Max(70.0, charSize * 0.86) : Math.Max(50.0, charW * 0.72);
+            // 影子大小固定按站立比例算，坐/起过程中不放大也不缩小
+            shadowOval.Width = Math.Max(50.0, charSize * frameAspect * 0.72);
             shadowOval.Height = Math.Max(9.0, charSize * 0.048);
-            // 坐姿的脚是向前摊开的，按站立那套底边对齐会让影子落在脚下面、离坐着的身体太远；
-            // 用位移把影子往上收 0.078×charSize，坐姿裙摆到影子的可见间距约 5px（原来约 52px）。
+            AnimateShadow();
+        }
+
+        // 坐下的过程影子跟着往上收，站起来再跟着落回，逐帧插值而不是一下子跳过去
+        private void AnimateShadow()
+        {
+            if (shadowOval == null) return;
             TranslateTransform sh = shadowOval.RenderTransform as TranslateTransform;
             if (sh == null)
             {
                 sh = new TranslateTransform();
                 shadowOval.RenderTransform = sh;
             }
-            sh.Y = sit ? -charSize * 0.078 : 0;
+            double y = -charSize * 0.078 * ShadowSitFactor();
+            if (Math.Abs(sh.Y - y) > 0.01) sh.Y = y;
+        }
+
+        // 0 = 站立位置，1 = 坐定位置；坐下/站起按动作时长平滑过渡
+        private double ShadowSitFactor()
+        {
+            if (state == St.SitIdle) return 1.0;
+            double ms = (now - stateStart).TotalMilliseconds;
+            double f = 0.0;
+            if (state == St.SitDown)
+            {
+                double total = SitDownFrames.Length * SIT_FRAME_MS;
+                f = total > 0 ? Math.Min(1.0, Math.Max(0.0, ms / total)) : 1.0;
+            }
+            else if (state == St.SitUp)
+            {
+                double total = SitUpFrames.Length * SIT_FRAME_MS;
+                f = total > 0 ? 1.0 - Math.Min(1.0, Math.Max(0.0, ms / total)) : 0.0;
+            }
+            return f * f * (3.0 - 2.0 * f);      // 两头缓、中间快，跟身体起伏同一节奏
         }
 
         // 进出坐姿时窗口宽度换档：以底边中点为准，人物不会横跳
@@ -586,6 +611,8 @@ namespace XiaoxiaoZhuochong
 
     }
 }
+
+
 
 
 

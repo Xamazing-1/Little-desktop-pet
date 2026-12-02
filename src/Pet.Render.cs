@@ -381,6 +381,8 @@ namespace XiaoxiaoZhuochong
             // 走路素材本身朝左：往右走时水平镜像
             bool flip = (state == St.Walk && walkDir > 0);
             ApplyFlip(flip);
+            // 坐/起时影子逐帧跟着身体收放
+            AnimateShadow();
         }
 
         private void SetImage(string name)

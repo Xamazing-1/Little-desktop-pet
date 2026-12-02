@@ -9,4 +9,4 @@ runtime/
 *.gguf
 src/installer/payload.zip
 src/installer/uninstall.exe
-_sitwork/
+
