@@ -21,7 +21,7 @@ namespace XiaoxiaoZhuochong
         private ChatProfile profile = new ChatProfile();
         private readonly List<ChatMemory> memories = new List<ChatMemory>();
         private readonly object memoryGate = new object();
-        private string dataDir, profilePath, memoryPath, historyPath;
+        private string dataDir, profilePath, memoryPath, historyPath, corePath;
         private bool dataReady;
         private bool memoryBusy;
         private bool onboarding;
@@ -36,11 +36,13 @@ namespace XiaoxiaoZhuochong
                 profilePath = Path.Combine(dataDir, "profile.ini");
                 memoryPath = Path.Combine(dataDir, "memory.txt");
                 historyPath = Path.Combine(dataDir, "chat_history.txt");
+                corePath = Path.Combine(dataDir, "core.md");
                 if (!Directory.Exists(dataDir)) Directory.CreateDirectory(dataDir);
                 dataReady = true;
                 LoadProfile();
                 LoadMemories();
                 LoadChatHistory();
+                EnsureCoreCard();
             }
             catch (Exception ex)
             {
@@ -156,6 +158,59 @@ namespace XiaoxiaoZhuochong
         private ChatMemory[] MemorySnapshot()
         {
             lock (memoryGate) return memories.ToArray();
+        }
+
+        // ------------------------------------------------------------ L0 核心卡
+
+        /// <summary>没有核心卡时生成一份最小模板；不改已存在的用户文件。</summary>
+        private void EnsureCoreCard()
+        {
+            if (!dataReady || File.Exists(corePath)) return;
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                sb.Append("# 核心记忆（L0）\n");
+                sb.Append("- 你希望她怎么称呼你：").Append(ChatPersona.SafeUserName(profile.UserName)).Append('\n');
+                if (!string.IsNullOrEmpty(profile.Persona))
+                    sb.Append("- 她的人设：").Append(ChatPersona.SafePersona(profile.Persona)).Append('\n');
+                string text = ChatPersona.CleanCoreCard(sb.ToString());
+                File.WriteAllText(corePath, text + "\n", new UTF8Encoding(false));
+                Log("core card created chars=" + text.Length);
+            }
+            catch (Exception ex) { Log("core card create fail " + ex.Message); }
+        }
+
+        /// <summary>每次对话读一遍，用户改完 core.md 不需要重启。</summary>
+        private string LoadCoreCard()
+        {
+            if (!dataReady) return "";
+            try
+            {
+                if (!File.Exists(corePath)) EnsureCoreCard();
+                if (!File.Exists(corePath)) return "";
+                string raw = File.ReadAllText(corePath, Encoding.UTF8);
+                string text = ChatPersona.CleanCoreCard(raw);
+                if (raw.Length > ChatPersona.MaxCoreChars)
+                    Log("core card truncated from " + raw.Length + " to " + text.Length);
+                return text;
+            }
+            catch (Exception ex)
+            {
+                Log("core card read fail " + ex.Message);
+                return "";
+            }
+        }
+
+        private void OpenCoreCard()
+        {
+            if (!dataReady) { Say("聊天数据还没准备好。", 3.0); return; }
+            EnsureCoreCard();
+            try { System.Diagnostics.Process.Start("notepad.exe", "\"" + corePath + "\""); }
+            catch (Exception ex)
+            {
+                Log("core card open fail " + ex.Message);
+                Say("核心记忆打不开，文件在 data\\core.md。", 5.0);
+            }
         }
 
         /// <summary>每 10 轮起一个后台线程提取记忆；不打断当前对话。</summary>
@@ -418,6 +473,8 @@ namespace XiaoxiaoZhuochong
             SaveProfile();
             try { if (File.Exists(historyPath)) File.Delete(historyPath); } catch { }
             try { if (File.Exists(memoryPath)) File.Delete(memoryPath); } catch { }
+            try { if (File.Exists(corePath)) File.Delete(corePath); } catch { }
+            EnsureCoreCard();
             Say("聊天记录和记忆都清掉了。我们重新开始。", 7.0);
         }
 

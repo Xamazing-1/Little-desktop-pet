@@ -281,7 +281,7 @@ namespace XiaoxiaoZhuochong
             }
             string user = chatHistory[chatHistory.Count - 1].Content;
             string json = ChatLogic.BuildRequestJson("local",
-                ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, MemorySnapshot()), history, user,
+                ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, MemorySnapshot(), LoadCoreCard()), history, user,
                 ChatLogic.ReplyTokenBudget(user));
 
             StringBuilder full = new StringBuilder();

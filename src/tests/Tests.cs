@@ -393,6 +393,10 @@ namespace XiaoxiaoZhuochong.Tests
             mem.Add(new ChatMemory("2026-12-01 10:00", "对方在做毕业设计，最近常熬夜"));
             string withMem = ChatLogic.SystemPrompt(p, 2, 120, mem);
             True("记忆注入人设", withMem.Contains("毕业设计"), null);
+            string withCore = ChatLogic.SystemPrompt(p, 2, 120, mem,
+                "- 你希望她叫你老板\n- 雷区：动数据库前先备份");
+            True("核心卡注入人设", withCore.Contains("核心记忆") && withCore.Contains("动数据库前先备份"), null);
+            Eq("核心卡上限 1500", 1500, ChatPersona.CleanCoreCard(new string('字', 1600)).Length);
 
             // 记忆解析：编号、项目符号、空行、无、重复都要处理
             string[] facts = ChatPersona.ParseMemoryLines("1. 对方喜欢喝冰美式\n- 对方养了一只叫团子的猫\n无\n\n对方喜欢喝冰美式");

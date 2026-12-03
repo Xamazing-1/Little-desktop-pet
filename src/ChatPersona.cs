@@ -58,6 +58,7 @@ namespace XiaoxiaoZhuochong
         public const int MemoryEveryTurns = 10;
         public const int MaxMemories = 80;
         public const int MaxMemoryChars = 60;
+        public const int MaxCoreChars = 1500;   // L0 核心卡上限，超了截断，避免把上下文挤爆
 
         // 记忆梯度：7 天级 -> 15 天级 -> 暂时永久级 -> 暂时遗忘（未删除，仍可想起）
         public const int TierSevenDay = 0;
@@ -275,6 +276,16 @@ namespace XiaoxiaoZhuochong
             return r;
         }
 
+        /// <summary>L0 核心卡：保留分行，合并过多空行，超过 1500 字直接截断。</summary>
+        public static string CleanCoreCard(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string r = s.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+            while (r.Contains("\n\n\n")) r = r.Replace("\n\n\n", "\n\n");
+            if (r.Length > MaxCoreChars) r = r.Substring(0, MaxCoreChars).TrimEnd();
+            return r;
+        }
+
         public static string SafePetName(string s)
         {
             string r = Clean(s, 12);
@@ -302,10 +313,17 @@ namespace XiaoxiaoZhuochong
 
         public static string BuildSystemPrompt(ChatProfile p, int tier, double affection, IList<ChatMemory> memories)
         {
+            return BuildSystemPrompt(p, tier, affection, memories, null);
+        }
+
+        /// <summary>带 L0 核心卡的完整人设；core 每轮注入，上限 1500 字。</summary>
+        public static string BuildSystemPrompt(ChatProfile p, int tier, double affection, IList<ChatMemory> memories, string core)
+        {
             ChatProfile prof = p ?? new ChatProfile();
             string pet = SafePetName(prof.PetName);
             string user = SafeUserName(prof.UserName);
             string persona = SafePersona(prof.Persona);
+            string coreText = CleanCoreCard(core);
 
             string tone;
             if (tier == 0) tone = "你因为出不去有点闹别扭，说话短、带点刺，但不会骂人。";
@@ -322,6 +340,11 @@ namespace XiaoxiaoZhuochong
             sb.Append("对方希望你叫她「").Append(user).Append("」。称呼要自然，不要每句话都叫。");
             sb.Append("在不违背上面身份和规则的前提下，你给自己定的人设是：").Append(persona).Append("。");
             sb.Append(tone);
+            if (coreText.Length > 0)
+            {
+                sb.Append("【核心记忆】下面是你每次都要记得的稳定信息，不要机械复述，合适的时候自然带出来：\n");
+                sb.Append(coreText).Append('\n');
+            }
             sb.Append("【说话规则】");
             sb.Append("1. 用日常口语，短句为主，一般 1~3 句、不超过 80 个字；不写长文，不分点，不用书面套话，不用 Markdown，不夹英文单词。");
             sb.Append("2. 可以吐槽、开玩笑、反问；不用永远客气，也不用有问必答。");

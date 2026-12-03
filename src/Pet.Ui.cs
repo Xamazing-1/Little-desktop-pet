@@ -460,6 +460,7 @@ namespace XiaoxiaoZhuochong
             talk.DropDownItems.Add(Mi("人设设定…", delegate { BeginProfileEdit("persona"); }));
             talk.DropDownItems.Add(Sep());
             talk.DropDownItems.Add(Mi("查看记住了什么", delegate { ShowMemoryCount(); }));
+            talk.DropDownItems.Add(Mi("编辑核心记忆…", delegate { OpenCoreCard(); }));
             talk.DropDownItems.Add(Mi("清除聊天记录（含记忆）", delegate { ClearChatData(); }));
             talk.DropDownItems.Add(Mi("清理缓存", delegate { ClearCache(); }));
             talk.DropDownItems.Add(Sep());
