@@ -280,8 +280,11 @@ namespace XiaoxiaoZhuochong
                 history = cut;
             }
             string user = chatHistory[chatHistory.Count - 1].Content;
+            ChatMemory[] memSnap = MemorySnapshot();
+            string l2Details = BuildMemoryDetails(user, memSnap);
             string json = ChatLogic.BuildRequestJson("local",
-                ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, MemorySnapshot(), LoadCoreCard()), history, user,
+                ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, memSnap,
+                    LoadCoreCard(), LoadMemorySummary(), l2Details), history, user,
                 ChatLogic.ReplyTokenBudget(user));
 
             StringBuilder full = new StringBuilder();

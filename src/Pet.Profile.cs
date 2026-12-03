@@ -1,8 +1,12 @@
-// 小小桌宠 · 对话档案、长期记忆与清理（v1.2.1）
-// 记忆按 7 天级 / 15 天级 / 暂时永久级 / 暂时遗忘 四级管理；
+// 小小桌宠 · 对话档案、记忆分层与清理（v1.3.0）
+// L0 核心卡（core.md）、L1 缩略版（memory\summary.md）、L2 主题档案（memory\full\*.md）；
+// 旧的 memory.txt 继续负责梯度、遗忘和“最近记得什么”，L1/L2 从它派生，不另造一份真相。
 // 档案/记忆/聊天记录都放在 exe 同级的 data\ 下：
 //   data\profile.ini        名字、对使用者的称呼、人设、是否完成初次设定、记忆计数
+//   data\core.md            L0 核心卡，每轮注入
 //   data\memory.txt         每 10 轮提取一次的长期记忆（最近提到 / 第一次 / 进入本级 / 梯度 / 次数 / 正文）
+//   data\memory\summary.md  L1 缩略版，自动从 active 记忆生成
+//   data\memory\full\*.md   L2 主题档案，按 identity/projects/prefs/people/health/other 归档
 //   data\chat_history.txt   最近 60 轮对话，重启后还能接上
 // 所有写盘都吞异常并记日志：数据坏了也不该让桌宠起不来。
 
@@ -21,7 +25,9 @@ namespace XiaoxiaoZhuochong
         private ChatProfile profile = new ChatProfile();
         private readonly List<ChatMemory> memories = new List<ChatMemory>();
         private readonly object memoryGate = new object();
+        private readonly object memoryFileGate = new object();
         private string dataDir, profilePath, memoryPath, historyPath, corePath;
+        private string memoryDir, summaryPath, fullDir;
         private bool dataReady;
         private bool memoryBusy;
         private bool onboarding;
@@ -37,12 +43,16 @@ namespace XiaoxiaoZhuochong
                 memoryPath = Path.Combine(dataDir, "memory.txt");
                 historyPath = Path.Combine(dataDir, "chat_history.txt");
                 corePath = Path.Combine(dataDir, "core.md");
+                memoryDir = Path.Combine(dataDir, "memory");
+                summaryPath = Path.Combine(memoryDir, "summary.md");
+                fullDir = Path.Combine(memoryDir, "full");
                 if (!Directory.Exists(dataDir)) Directory.CreateDirectory(dataDir);
                 dataReady = true;
                 LoadProfile();
                 LoadMemories();
                 LoadChatHistory();
                 EnsureCoreCard();
+                EnsureLayeredMemory();
             }
             catch (Exception ex)
             {
@@ -213,9 +223,188 @@ namespace XiaoxiaoZhuochong
             }
         }
 
-        /// <summary>每 10 轮起一个后台线程提取记忆；不打断当前对话。</summary>
-        private void MaybeStartMemory()
+        // ------------------------------------------------------------ L1 / L2 记忆分层
+
+        private string TopicPath(string topic)
         {
+            return Path.Combine(fullDir, topic + ".md");
+        }
+
+        /// <summary>启动或记忆更新后调用：把 active 记忆归档到 L2，并重写 L1 缩略版。</summary>
+        private void EnsureLayeredMemory()
+        {
+            if (!dataReady) return;
+            try
+            {
+                if (!Directory.Exists(memoryDir)) Directory.CreateDirectory(memoryDir);
+                if (!Directory.Exists(fullDir)) Directory.CreateDirectory(fullDir);
+                SyncMemoryArchive();
+                RebuildMemorySummary();
+            }
+            catch (Exception ex) { Log("layered memory fail " + ex.Message); }
+        }
+
+        /// <summary>L2 只追加：把 memory.txt 里的条目按主题写进 full/*.md，重复正文不再写。</summary>
+        private void SyncMemoryArchive()
+        {
+            ChatMemory[] snap = MemorySnapshot();
+            if (snap.Length == 0) return;
+            lock (memoryFileGate)
+            {
+                Dictionary<string, HashSet<string>> known = new Dictionary<string, HashSet<string>>();
+                for (int i = 0; i < snap.Length; i++)
+                {
+                    ChatMemory m = snap[i];
+                    if (m == null || string.IsNullOrEmpty(m.Text)) continue;
+                    string topic = ChatPersona.ClassifyMemoryTopic(m.Text);
+                    HashSet<string> set;
+                    if (!known.TryGetValue(topic, out set))
+                    {
+                        set = LoadArchiveSet(TopicPath(topic));
+                        known[topic] = set;
+                    }
+                    string fact = ChatPersona.Clean(m.Text, ChatPersona.MaxMemoryChars);
+                    if (set.Contains(fact)) continue;
+                    try
+                    {
+                        string path = TopicPath(topic);
+                        if (!File.Exists(path))
+                            File.WriteAllText(path, "# " + topic + "\n\n", new UTF8Encoding(false));
+                        string stamp = string.IsNullOrEmpty(m.LastSeen) ? DateTime.Now.ToString("yyyy-MM-dd HH:mm") : m.LastSeen;
+                        File.AppendAllText(path, "- [" + stamp + "] " + fact + "\n", new UTF8Encoding(false));
+                        set.Add(fact);
+                    }
+                    catch (Exception ex) { Log("l2 append fail " + topic + " " + ex.Message); }
+                }
+            }
+        }
+
+        private HashSet<string> LoadArchiveSet(string path)
+        {
+            HashSet<string> set = new HashSet<string>(StringComparer.Ordinal);
+            if (!File.Exists(path)) return set;
+            try
+            {
+                string[] lines = ReadAllLinesRetry(path);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string fact = ChatPersona.ExtractArchivedFact(lines[i]);
+                    if (fact.Length > 0) set.Add(fact);
+                }
+            }
+            catch (Exception ex) { Log("l2 read fail " + ex.Message); }
+            return set;
+        }
+
+        /// <summary>L1 缩略版是派生文件：active 记忆变了就重写；没有 active 记忆就删掉。</summary>
+        private void RebuildMemorySummary()
+        {
+            string summary = ChatPersona.BuildMemorySummary(MemorySnapshot(), ChatPersona.MaxSummaryChars);
+            lock (memoryFileGate)
+            {
+                try
+                {
+                    if (summary.Length == 0)
+                    {
+                        if (File.Exists(summaryPath)) File.Delete(summaryPath);
+                        return;
+                    }
+                    if (!Directory.Exists(memoryDir)) Directory.CreateDirectory(memoryDir);
+                    string tmp = summaryPath + ".tmp";
+                    File.WriteAllText(tmp, summary + "\n", new UTF8Encoding(false));
+                    if (File.Exists(summaryPath)) File.Delete(summaryPath);
+                    File.Move(tmp, summaryPath);
+                }
+                catch (Exception ex) { Log("l1 write fail " + ex.Message); }
+            }
+        }
+
+        /// <summary>每次对话读一遍 L1；文件不在就重建。</summary>
+        private string LoadMemorySummary()
+        {
+            if (!dataReady) return "";
+            try
+            {
+                if (!File.Exists(summaryPath)) RebuildMemorySummary();
+                if (!File.Exists(summaryPath)) return "";
+                string raw = File.ReadAllText(summaryPath, Encoding.UTF8);
+                if (raw.Length > ChatPersona.SummaryCompactThreshold)
+                    Log("l1 summary large chars=" + raw.Length);
+                return ChatPersona.CleanSummary(raw);
+            }
+            catch (Exception ex)
+            {
+                Log("l1 read fail " + ex.Message);
+                return "";
+            }
+        }
+
+        private HashSet<string> ActiveFacts(ChatMemory[] snap)
+        {
+            HashSet<string> set = new HashSet<string>(StringComparer.Ordinal);
+            if (snap == null) return set;
+            for (int i = 0; i < snap.Length; i++)
+            {
+                ChatMemory m = snap[i];
+                if (m == null || string.IsNullOrEmpty(m.Text)) continue;
+                if (m.Tier == ChatPersona.TierForgotten) continue;
+                set.Add(m.Text);
+            }
+            return set;
+        }
+
+        /// <summary>从 L2 文件读主题细节，并且只保留仍然 active 的事实，遗忘的事不会被翻出来。</summary>
+        private string LoadTopicDetails(string topic, HashSet<string> activeFacts, int maxChars)
+        {
+            string path = TopicPath(topic);
+            if (!File.Exists(path)) return "";
+            StringBuilder sb = new StringBuilder();
+            int used = 0;
+            int count = 0;
+            try
+            {
+                string[] lines = ReadAllLinesRetry(path);
+                for (int i = 0; i < lines.Length && count < ChatPersona.MaxTopicFacts; i++)
+                {
+                    string fact = ChatPersona.ExtractArchivedFact(lines[i]);
+                    if (fact.Length == 0 || !activeFacts.Contains(fact)) continue;
+                    string piece = "（" + fact + "）";
+                    if (used + piece.Length > maxChars) break;
+                    sb.Append(piece);
+                    used += piece.Length;
+                    count++;
+                }
+            }
+            catch (Exception ex) { Log("l2 detail fail " + topic + " " + ex.Message); }
+            return sb.ToString();
+        }
+
+        /// <summary>按对方这句话挑主题，带一小块 L2；没点主题就不带，省上下文。</summary>
+        private string BuildMemoryDetails(string userText, ChatMemory[] snap)
+        {
+            if (snap == null) snap = MemorySnapshot();
+            string[] topics = ChatPersona.SelectMemoryTopics(userText, snap, 2);
+            if (topics.Length == 0) return "";
+            HashSet<string> active = ActiveFacts(snap);
+            StringBuilder sb = new StringBuilder();
+            int remaining = ChatPersona.MaxTopicDetailChars;
+            for (int i = 0; i < topics.Length && remaining > 0; i++)
+            {
+                string topic = topics[i];
+                string chunk = LoadTopicDetails(topic, active, remaining);
+                if (chunk.Length == 0)
+                    chunk = ChatPersona.BuildTopicDetails(topic, snap, remaining);
+                if (chunk.Length == 0) continue;
+                string head = "【" + ChatPersona.TopicLabel(topic) + "】";
+                if (head.Length + chunk.Length > remaining) continue;
+                sb.Append(head).Append('\n').Append(chunk).Append('\n');
+                remaining -= head.Length + chunk.Length + 1;
+            }
+            return ChatPersona.CleanTopicDetails(sb.ToString());
+        }
+
+        /// <summary>每 10 轮起一个后台线程提取记忆；不打断当前对话。</summary>
+        private void MaybeStartMemory()        {
             if (!dataReady || memoryBusy) return;
             if (!ChatPersona.ShouldRemember(profile.TurnsSinceMemory)) return;
             if (chatHistory.Count < 4) return;
@@ -283,6 +472,7 @@ namespace XiaoxiaoZhuochong
                         memories.AddRange(merged);
                     }
                     SaveMemories();
+                    EnsureLayeredMemory();
                     Log("memory +" + facts.Length + " total=" + merged.Count
                         + " 7d=" + ChatPersona.CountTier(merged, ChatPersona.TierSevenDay)
                         + " 15d=" + ChatPersona.CountTier(merged, ChatPersona.TierFifteenDay)
@@ -456,6 +646,17 @@ namespace XiaoxiaoZhuochong
                 + " 件、15天级 " + fifteen + " 件、暂时永久 " + perm + " 件";
             if (forgot > 0) s += "，还有 " + forgot + " 件一时想不太起来";
             s += "。最近一件是：" + last;
+            string summary = LoadMemorySummary();
+            if (summary.Length > 0) s += "；L1 概览 " + summary.Length + " 字";
+            try
+            {
+                if (Directory.Exists(fullDir))
+                {
+                    int topics = Directory.GetFiles(fullDir, "*.md").Length;
+                    if (topics > 0) s += "，L2 " + topics + " 个主题";
+                }
+            }
+            catch { }
             Say(s, 12.0);
         }
 
@@ -474,7 +675,9 @@ namespace XiaoxiaoZhuochong
             try { if (File.Exists(historyPath)) File.Delete(historyPath); } catch { }
             try { if (File.Exists(memoryPath)) File.Delete(memoryPath); } catch { }
             try { if (File.Exists(corePath)) File.Delete(corePath); } catch { }
+            try { if (Directory.Exists(memoryDir)) Directory.Delete(memoryDir, true); } catch { }
             EnsureCoreCard();
+            EnsureLayeredMemory();
             Say("聊天记录和记忆都清掉了。我们重新开始。", 7.0);
         }
 
@@ -490,6 +693,7 @@ namespace XiaoxiaoZhuochong
                     Path.Combine(dataDir, "profile.ini.tmp"),
                     Path.Combine(dataDir, "memory.txt.tmp"),
                     Path.Combine(dataDir, "chat_history.txt.tmp"),
+                    Path.Combine(memoryDir, "summary.md.tmp"),
                 };
                 for (int i = 0; i < files.Length; i++)
                 {

@@ -64,6 +64,13 @@ namespace XiaoxiaoZhuochong
             return ChatPersona.BuildSystemPrompt(profile, tier, affection, memories, core);
         }
 
+        /// <summary>L0 核心卡 + L1 缩略版 + L2 主题细节。</summary>
+        public static string SystemPrompt(ChatProfile profile, int tier, double affection, IList<ChatMemory> memories,
+                                           string core, string summary, string topicDetails)
+        {
+            return ChatPersona.BuildSystemPrompt(profile, tier, affection, memories, core, summary, topicDetails);
+        }
+
         // ------------------------------------------------------------ 请求
 
         /// <summary>JSON 字符串转义（只处理必须转的字符，够用且快）。</summary>

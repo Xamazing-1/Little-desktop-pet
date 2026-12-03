@@ -398,6 +398,36 @@ namespace XiaoxiaoZhuochong.Tests
             True("核心卡注入人设", withCore.Contains("核心记忆") && withCore.Contains("动数据库前先备份"), null);
             Eq("核心卡上限 1500", 1500, ChatPersona.CleanCoreCard(new string('字', 1600)).Length);
 
+            // L0 / L1 / L2：分类、缩略版、主题细节、提示词拼装
+            string today = "2026-12-10 12:00";
+            List<ChatMemory> layered = new List<ChatMemory>();
+            layered.Add(Mem(today, today, ChatPersona.TierPermanent, 5, "对方住在南京"));
+            layered.Add(Mem(today, today, ChatPersona.TierPermanent, 5, "对方在做毕业设计"));
+            layered.Add(Mem(today, today, ChatPersona.TierPermanent, 5, "对方喜欢喝冰美式"));
+            layered.Add(Mem(today, today, ChatPersona.TierPermanent, 5, "对方最近熬夜画图"));
+            layered.Add(Mem(today, today, ChatPersona.TierPermanent, 5, "对方养了一只叫团子的猫"));
+            layered.Add(Mem(today, today, ChatPersona.TierForgotten, 5, "对方讨厌香菜"));
+            Eq("主题-身份", "identity", ChatPersona.ClassifyMemoryTopic("对方住在南京"));
+            Eq("主题-在做的事", "projects", ChatPersona.ClassifyMemoryTopic("对方在做毕业设计"));
+            Eq("主题-偏好", "prefs", ChatPersona.ClassifyMemoryTopic("对方喜欢喝冰美式"));
+            Eq("主题-身体", "health", ChatPersona.ClassifyMemoryTopic("对方最近熬夜画图"));
+            Eq("主题-身边的人", "people", ChatPersona.ClassifyMemoryTopic("对方养了一只叫团子的猫"));
+            string l1 = ChatPersona.BuildMemorySummary(layered, ChatPersona.MaxSummaryChars);
+            True("L1 带标题和主题", l1.Contains("缩略版") && l1.Contains("[偏好]") && l1.Contains("冰美式"), l1);
+            True("L1 不带遗忘", !l1.Contains("香菜"), l1);
+            Eq("L1 上限", 1200, ChatPersona.CleanSummary(new string('字', 1600)).Length);
+            string[] picked = ChatPersona.SelectMemoryTopics("你还记得我喜欢喝什么吗", layered, 2);
+            bool pickedPrefs = false;
+            for (int i = 0; i < picked.Length; i++) if (picked[i] == "prefs") pickedPrefs = true;
+            True("L2 按话题选中偏好", pickedPrefs, string.Join(",", picked));
+            string details = ChatPersona.BuildTopicDetails("prefs", layered, ChatPersona.MaxTopicDetailChars);
+            True("L2 细节带偏好", details.Contains("冰美式") && !details.Contains("香菜"), details);
+            string layeredPrompt = ChatLogic.SystemPrompt(p, 2, 120, layered, "核心卡", l1, details);
+            True("L1 注入人设", layeredPrompt.Contains("长期记忆·概览") && layeredPrompt.Contains("冰美式"), null);
+            True("L2 注入人设", layeredPrompt.Contains("长期记忆·细节") && !layeredPrompt.Contains("香菜"), null);
+            True("L1/L2 替代扁平记忆", !layeredPrompt.Contains("你记得关于对方的事："), null);
+            Eq("L2 行解析", "对方喜欢猫", ChatPersona.ExtractArchivedFact("- [2026-12-03 15:00] 对方喜欢猫"));
+
             // 记忆解析：编号、项目符号、空行、无、重复都要处理
             string[] facts = ChatPersona.ParseMemoryLines("1. 对方喜欢喝冰美式\n- 对方养了一只叫团子的猫\n无\n\n对方喜欢喝冰美式");
             Eq("记忆解析条数", 2, facts.Length);

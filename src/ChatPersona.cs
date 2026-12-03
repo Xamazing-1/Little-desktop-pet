@@ -59,6 +59,10 @@ namespace XiaoxiaoZhuochong
         public const int MaxMemories = 80;
         public const int MaxMemoryChars = 60;
         public const int MaxCoreChars = 1500;   // L0 核心卡上限，超了截断，避免把上下文挤爆
+        public const int MaxSummaryChars = 1200; // L1 缩略版进提示词的上限
+        public const int SummaryCompactThreshold = 6000; // L1 文件超过这个长度，日志提醒压缩
+        public const int MaxTopicDetailChars = 600; // L2 单次最多带多少字
+        public const int MaxTopicFacts = 8; // L2 单个主题最多带几条
 
         // 记忆梯度：7 天级 -> 15 天级 -> 暂时永久级 -> 暂时遗忘（未删除，仍可想起）
         public const int TierSevenDay = 0;
@@ -286,6 +290,242 @@ namespace XiaoxiaoZhuochong
             return r;
         }
 
+        // ------------------------------------------------------------ L1 / L2 记忆分层
+
+        private static readonly string[] TopicOrder = new string[]
+        {
+            "identity", "projects", "prefs", "people", "health", "other"
+        };
+        private static readonly string[] IdentityWords = new string[]
+        {
+            "名字", "称呼", "生日", "年龄", "几岁", "住在", "老家", "城市", "来自", "学校", "专业", "身份"
+        };
+        private static readonly string[] ProjectWords = new string[]
+        {
+            "工作", "上班", "公司", "项目", "代码", "开发", "学习", "考试", "论文", "毕业",
+            "任务", "计划", "面试", "加班", "忙"
+        };
+        private static readonly string[] PrefWords = new string[]
+        {
+            "喜欢", "讨厌", "爱吃", "爱喝", "不吃", "不喝", "雷区", "习惯", "偏好",
+            "口味", "电影", "游戏", "音乐", "颜色", "书"
+        };
+        private static readonly string[] PeopleWords = new string[]
+        {
+            "爸爸", "妈妈", "父母", "家人", "朋友", "同事", "对象", "女朋友", "男朋友",
+            "孩子", "儿子", "女儿", "猫", "狗", "宠物"
+        };
+        private static readonly string[] HealthWords = new string[]
+        {
+            "身体", "睡", "熬夜", "累", "病", "感冒", "头疼", "发烧", "心情",
+            "焦虑", "压力", "吃药", "医院", "体检"
+        };
+        private static readonly string[] RecallWords = new string[]
+        {
+            "记得", "以前", "上次", "之前", "我说过", "忘没忘", "还记得", "回忆"
+        };
+
+        private static bool HasAny(string text, string[] words)
+        {
+            if (string.IsNullOrEmpty(text) || words == null) return false;
+            for (int i = 0; i < words.Length; i++)
+                if (text.IndexOf(words[i], StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
+        private static string[] WordsForTopic(string topic)
+        {
+            if (topic == "identity") return IdentityWords;
+            if (topic == "projects") return ProjectWords;
+            if (topic == "prefs") return PrefWords;
+            if (topic == "people") return PeopleWords;
+            if (topic == "health") return HealthWords;
+            return null;
+        }
+
+        /// <summary>把一条长期记忆归到 L2 主题；分类是确定的，不额外花 token。</summary>
+        public static string ClassifyMemoryTopic(string text)
+        {
+            string s = text ?? "";
+            if (HasAny(s, HealthWords)) return "health";
+            if (HasAny(s, PeopleWords)) return "people";
+            if (HasAny(s, PrefWords)) return "prefs";
+            if (HasAny(s, ProjectWords)) return "projects";
+            if (HasAny(s, IdentityWords)) return "identity";
+            return "other";
+        }
+
+        public static string TopicLabel(string topic)
+        {
+            if (topic == "identity") return "身份";
+            if (topic == "projects") return "在做的事";
+            if (topic == "prefs") return "偏好";
+            if (topic == "people") return "身边的人";
+            if (topic == "health") return "身体和心情";
+            return "其他";
+        }
+
+        public static string CleanSummary(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string r = s.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+            if (r.Length > MaxSummaryChars) r = r.Substring(0, MaxSummaryChars).TrimEnd();
+            return r;
+        }
+
+        public static string CleanTopicDetails(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string r = s.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+            if (r.Length > MaxTopicDetailChars) r = r.Substring(0, MaxTopicDetailChars).TrimEnd();
+            return r;
+        }
+
+        /// <summary>只取还 active 的记忆，按优先级排序；暂时遗忘不参与 L1/L2 注入。</summary>
+        private static List<ChatMemory> ActiveSorted(IList<ChatMemory> memories, DateTime now)
+        {
+            List<ChatMemory> ordered = new List<ChatMemory>();
+            if (memories == null) return ordered;
+            for (int i = 0; i < memories.Count; i++)
+            {
+                ChatMemory m = memories[i];
+                if (m == null || string.IsNullOrEmpty(m.Text)) continue;
+                if (m.Tier == TierForgotten) continue;
+                ordered.Add(m);
+            }
+            ordered.Sort(delegate (ChatMemory a, ChatMemory b)
+            {
+                int pa = MemoryPriority(a, now);
+                int pb = MemoryPriority(b, now);
+                if (pa != pb) return pb.CompareTo(pa);
+                return string.Compare(b.LastSeen, a.LastSeen, StringComparison.Ordinal);
+            });
+            return ordered;
+        }
+
+        /// <summary>L1 缩略版：把最稳定的几条压成可读索引，每轮注入。</summary>
+        public static string BuildMemorySummary(IList<ChatMemory> memories, int maxChars)
+        {
+            List<ChatMemory> active = ActiveSorted(memories, DateTime.Now);
+            if (active.Count == 0) return "";
+            if (maxChars <= 0) maxChars = MaxSummaryChars;
+            StringBuilder sb = new StringBuilder();
+            sb.Append("# 主人档案 · 缩略版（L1）\n");
+            int count = 0;
+            for (int i = 0; i < active.Count && count < 12; i++)
+            {
+                ChatMemory m = active[i];
+                string line = "- [" + TopicLabel(ClassifyMemoryTopic(m.Text)) + "] " + m.Text + "\n";
+                if (sb.Length + line.Length > maxChars) break;
+                sb.Append(line);
+                count++;
+            }
+            if (count == 0) return "";
+            return sb.ToString().TrimEnd();
+        }
+
+        /// <summary>L2 细节：某个主题下仍然 active 的条目。</summary>
+        public static string BuildTopicDetails(string topic, IList<ChatMemory> memories, int maxChars)
+        {
+            List<ChatMemory> active = ActiveSorted(memories, DateTime.Now);
+            if (maxChars <= 0) maxChars = MaxTopicDetailChars;
+            StringBuilder sb = new StringBuilder();
+            int used = 0;
+            int count = 0;
+            for (int i = 0; i < active.Count && count < MaxTopicFacts; i++)
+            {
+                ChatMemory m = active[i];
+                if (ClassifyMemoryTopic(m.Text) != topic) continue;
+                string line = "（" + m.Text + "）";
+                if (used + line.Length > maxChars) break;
+                sb.Append(line);
+                used += line.Length;
+                count++;
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>按用户这句话选 1~2 个 L2 主题；没提到具体主题就不带细节，省 token。</summary>
+        public static string[] SelectMemoryTopics(string userText, IList<ChatMemory> memories, int maxTopics)
+        {
+            if (string.IsNullOrEmpty(userText) || memories == null || memories.Count == 0)
+                return new string[0];
+            List<ChatMemory> active = ActiveSorted(memories, DateTime.Now);
+            if (active.Count == 0) return new string[0];
+            if (maxTopics <= 0) maxTopics = 2;
+            if (maxTopics > 4) maxTopics = 4;
+
+            bool recall = HasAny(userText, RecallWords);
+            Dictionary<string, int> score = new Dictionary<string, int>();
+            for (int i = 0; i < TopicOrder.Length; i++)
+            {
+                string topic = TopicOrder[i];
+                string[] words = WordsForTopic(topic);
+                if (words == null) continue;
+                int hit = 0;
+                for (int j = 0; j < words.Length; j++)
+                    if (userText.IndexOf(words[j], StringComparison.OrdinalIgnoreCase) >= 0) hit++;
+                if (hit > 0) score[topic] = hit * 2;
+            }
+            if (recall)
+            {
+                // “你还记得吗”这种没点名的问法：补一个 active 条目最多的主题
+                string best = null;
+                int bestCount = 0;
+                for (int i = 0; i < TopicOrder.Length; i++)
+                {
+                    string topic = TopicOrder[i];
+                    if (topic == "other") continue;
+                    int c = 0;
+                    for (int j = 0; j < active.Count; j++)
+                        if (ClassifyMemoryTopic(active[j].Text) == topic) c++;
+                    if (c > bestCount) { bestCount = c; best = topic; }
+                }
+                if (best != null)
+                {
+                    int old;
+                    score.TryGetValue(best, out old);
+                    score[best] = old + 1;
+                }
+            }
+
+            List<string> picked = new List<string>();
+            for (int i = 0; i < TopicOrder.Length; i++)
+            {
+                string topic = TopicOrder[i];
+                int sc;
+                if (!score.TryGetValue(topic, out sc) || sc <= 0) continue;
+                picked.Add(topic);
+            }
+            picked.Sort(delegate (string a, string b)
+            {
+                int sa = score[a];
+                int sb = score[b];
+                if (sa != sb) return sb.CompareTo(sa);
+                return Array.IndexOf(TopicOrder, a).CompareTo(Array.IndexOf(TopicOrder, b));
+            });
+            if (picked.Count > maxTopics) picked.RemoveRange(maxTopics, picked.Count - maxTopics);
+            return picked.ToArray();
+        }
+
+        /// <summary>从 L2 文件的“- [时间] 正文”行里取正文。</summary>
+        public static string ExtractArchivedFact(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return "";
+            string s = line.Trim();
+            if (s.Length == 0 || s.StartsWith("#", StringComparison.Ordinal)) return "";
+            if (s.StartsWith("- [", StringComparison.Ordinal))
+            {
+                int close = s.IndexOf("] ", 3, StringComparison.Ordinal);
+                if (close >= 0) s = s.Substring(close + 2);
+            }
+            else if (s.StartsWith("- ", StringComparison.Ordinal))
+            {
+                s = s.Substring(2);
+            }
+            return Clean(s, 2000);
+        }
+
         public static string SafePetName(string s)
         {
             string r = Clean(s, 12);
@@ -313,17 +553,26 @@ namespace XiaoxiaoZhuochong
 
         public static string BuildSystemPrompt(ChatProfile p, int tier, double affection, IList<ChatMemory> memories)
         {
-            return BuildSystemPrompt(p, tier, affection, memories, null);
+            return BuildSystemPrompt(p, tier, affection, memories, null, null, null);
         }
 
         /// <summary>带 L0 核心卡的完整人设；core 每轮注入，上限 1500 字。</summary>
         public static string BuildSystemPrompt(ChatProfile p, int tier, double affection, IList<ChatMemory> memories, string core)
+        {
+            return BuildSystemPrompt(p, tier, affection, memories, core, null, null);
+        }
+
+        /// <summary>L0 核心卡 + L1 缩略版 + L2 主题细节的完整人设。</summary>
+        public static string BuildSystemPrompt(ChatProfile p, int tier, double affection, IList<ChatMemory> memories,
+                                               string core, string summary, string topicDetails)
         {
             ChatProfile prof = p ?? new ChatProfile();
             string pet = SafePetName(prof.PetName);
             string user = SafeUserName(prof.UserName);
             string persona = SafePersona(prof.Persona);
             string coreText = CleanCoreCard(core);
+            string summaryText = CleanSummary(summary);
+            string detailText = CleanTopicDetails(topicDetails);
 
             string tone;
             if (tier == 0) tone = "你因为出不去有点闹别扭，说话短、带点刺，但不会骂人。";
@@ -345,6 +594,16 @@ namespace XiaoxiaoZhuochong
                 sb.Append("【核心记忆】下面是你每次都要记得的稳定信息，不要机械复述，合适的时候自然带出来：\n");
                 sb.Append(coreText).Append('\n');
             }
+            if (summaryText.Length > 0)
+            {
+                sb.Append("【长期记忆·概览】下面是你记得的关于对方的主要事情，不要机械复述，只在合适的时候自然提起：\n");
+                sb.Append(summaryText).Append('\n');
+            }
+            if (detailText.Length > 0)
+            {
+                sb.Append("【长期记忆·细节】对方这句话提到了相关的事，可以自然用上这些细节：\n");
+                sb.Append(detailText).Append('\n');
+            }
             sb.Append("【说话规则】");
             sb.Append("1. 用日常口语，短句为主，一般 1~3 句、不超过 80 个字；不写长文，不分点，不用书面套话，不用 Markdown，不夹英文单词。");
             sb.Append("2. 可以吐槽、开玩笑、反问；不用永远客气，也不用有问必答。");
@@ -362,7 +621,7 @@ namespace XiaoxiaoZhuochong
             sb.Append("你可以说想跟他一起去看电影、散步、吃好吃的，但不要说这些已经发生过；你现在的身体还在电脑里。");
             sb.Append("对方喂你吃饭、陪你看书、摸你头，这些是你日常生活的一部分，可以自然地提起。");
             sb.Append("不要机械复述下面记得的事，只在合适的时候自然提起，像真的记得一样。");
-            if (memories != null && memories.Count > 0)
+            if (summaryText.Length == 0 && detailText.Length == 0 && memories != null && memories.Count > 0)
             {
                 DateTime now = DateTime.Now;
                 List<ChatMemory> ordered = new List<ChatMemory>();
