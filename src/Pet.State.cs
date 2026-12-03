@@ -503,6 +503,9 @@ namespace XiaoxiaoZhuochong
 
         private void UpdateAffection()
         {
+            // 正在对话就是在陪她，不算冷落：不扣好感，也不突然抱怨
+            if (IsChatOpen()) { lastTouch = now; return; }
+
             // 三十分钟没人理：好感 -1，并小声抱怨一句
             if (now - lastTouch > TimeSpan.FromMinutes(30))
             {
@@ -539,6 +542,7 @@ namespace XiaoxiaoZhuochong
             if (AffTier() < 1) return false;
             if (state != St.Idle) return false;
             if (dragging) return false;
+            if (IsChatOpen()) return false;
             return true;
         }
 

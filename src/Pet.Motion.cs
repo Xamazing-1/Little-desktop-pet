@@ -93,6 +93,7 @@ namespace XiaoxiaoZhuochong
             if (!CanIdleAct()) return;
             ReadyThen(ToyFrames, "我这就去抱小狐狸…", delegate
             {
+                if (IsChatOpen()) return;
                 BeginToy();
                 if (rnd.Next(2) == 0) Say("抱着小狐狸，就不无聊了。", 3.2);
                 Log("toy");
@@ -175,6 +176,7 @@ namespace XiaoxiaoZhuochong
             if (!CanIdleAct()) return;
             ReadyThen(WalkFrames, "等我穿好鞋…", delegate
             {
+                if (IsChatOpen()) return;
                 BeginWalk(5.0 + rnd.NextDouble() * 4.0, rnd.Next(3) == 0);   // 走 5~9 秒
             });
         }
@@ -302,6 +304,7 @@ namespace XiaoxiaoZhuochong
 
         private void UpdateIdleActs()
         {
+            if (IsChatOpen()) return;   // 聊天时她留在原地，不自动走、不去抱狐狸
             if (!CanIdleAct()) return;
             // 快到点才预取：惰性帧不进启动包，也不一直常驻；预取是后台线程，UI 不卡
             if ((nextWalk - now).TotalSeconds < 4) PrefetchFrames(WalkFrames, null);

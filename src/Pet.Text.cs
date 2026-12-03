@@ -100,6 +100,7 @@ namespace XiaoxiaoZhuochong
         private void UpdateChatter()
         {
             if (!cfg.Chatter) return;
+            if (IsChatOpen()) return;   // 正在对话就专注听，不自己插话
             if (now < nextChatter) return;
             double interval = cfg.ChatterInterval * (0.78 + rnd.NextDouble() * 0.5) * AffChatterScale() * 1.9;
             nextChatter = now.AddSeconds(Math.Max(35.0, interval));

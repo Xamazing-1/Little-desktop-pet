@@ -169,6 +169,7 @@ namespace XiaoxiaoZhuochong
             if (!chatWin.IsVisible) chatWin.Show();
             chatWin.Topmost = cfg.TopMost;
             try { chatWin.Activate(); chatInput.Focus(); } catch { }
+            PauseIdleActsForChat();
             // 第一次用对话：先用聊天把她叫醒，问名字、称呼和人设
             if (!profile.Onboarded && !onboarding) StartOnboarding();
         }
@@ -182,6 +183,29 @@ namespace XiaoxiaoZhuochong
                 editField = null;
                 Say("好吧，这次先不改。", 4.0);
             }
+            ResumeIdleActsAfterChat();
+        }
+
+        private bool IsChatOpen()
+        {
+            return chatWin != null && chatWin.IsVisible;
+        }
+
+        /// <summary>对话面板打开时，先停掉自动走路/抱狐狸，并把下一次自动动作推后。</summary>
+        private void PauseIdleActsForChat()
+        {
+            if (state == St.Walk || state == St.Toy) SetState(St.Idle, 0);
+            nextWalk = now.AddSeconds(45 + rnd.NextDouble() * 50);
+            nextToy = now.AddSeconds(120 + rnd.NextDouble() * 120);
+            nextChatter = now.AddSeconds(60 + rnd.NextDouble() * 60);
+        }
+
+        /// <summary>收起对话后再重新排自动动作，避免刚关面板就立刻走开或开口。</summary>
+        private void ResumeIdleActsAfterChat()
+        {
+            nextWalk = now.AddSeconds(45 + rnd.NextDouble() * 50);
+            nextToy = now.AddSeconds(120 + rnd.NextDouble() * 120);
+            nextChatter = now.AddSeconds(45 + rnd.NextDouble() * 60);
         }
 
         private void ToggleChat()
