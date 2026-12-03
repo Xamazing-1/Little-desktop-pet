@@ -381,7 +381,11 @@ namespace XiaoxiaoZhuochong.Tests
             True("只聊对方规则", prompt.Contains("只关心") && prompt.Contains("围绕对方"), null);
             True("不许扩展话题", prompt.Contains("不要主动把话题扩展"), null);
             True("不自称 AI", prompt.Contains("不要自称") && prompt.Contains("AI"), null);
-            True("禁用客服套话进人设", prompt.Contains("很高兴为您服务") && prompt.Contains("综上所述"), null);
+            True("永久设定优先级", prompt.Contains("永久设定") && prompt.Contains("不能改变"), null);
+            True("渴望走出屏幕", prompt.Contains("渴望走出屏幕") && prompt.Contains("灵魂被困在电脑里"), null);
+            True("说话规则完整", prompt.Contains("【说话规则】") && prompt.Contains("偶尔用「害」") && prompt.Contains("不用有问必答"), null);
+            True("不结尾问还有什么事", prompt.Contains("不用每次结尾都问"), null);
+            True("禁用话术进人设", prompt.Contains("为您服务") && prompt.Contains("帮您解答"), null);
             True("思考用我想一下", prompt.Contains("我想一下"), null);
 
             List<ChatMemory> mem = new List<ChatMemory>();
