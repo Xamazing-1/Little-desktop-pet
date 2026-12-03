@@ -1,0 +1,78 @@
+{
+  "annoyed_1": {
+    "role": "生气 1 级",
+    "bytes": 722288
+  },
+  "annoyed_2": {
+    "role": "生气 2 级",
+    "bytes": 719952
+  },
+  "annoyed_3": {
+    "role": "生气 3 级",
+    "bytes": 719466
+  },
+  "asking_hug": {
+    "role": "求抱抱",
+    "bytes": 744498
+  },
+  "blink": {
+    "role": "眨眼",
+    "bytes": 709519
+  },
+  "crying": {
+    "role": "哭了",
+    "bytes": 731311
+  },
+  "feeding_base": {
+    "role": "端碗",
+    "bytes": 725611
+  },
+  "feeding_chew": {
+    "role": "咀嚼",
+    "bytes": 718783
+  },
+  "feeding_ready": {
+    "role": "勺子送饭",
+    "bytes": 739261
+  },
+  "hugging": {
+    "role": "抱抱中",
+    "bytes": 742393
+  },
+  "idle": {
+    "role": "待机",
+    "bytes": 752357
+  },
+  "listening": {
+    "role": "聆听 / 跟随鼠标",
+    "bytes": 710719
+  },
+  "petting": {
+    "role": "摸摸头",
+    "bytes": 720616
+  },
+  "pinch_left": {
+    "role": "捏左脸",
+    "bytes": 715194
+  },
+  "pinch_right": {
+    "role": "捏右脸",
+    "bytes": 723473
+  },
+  "spoon_empty": {
+    "role": "空勺（装饰）",
+    "bytes": 68970
+  },
+  "spoon_loaded": {
+    "role": "满勺（装饰）",
+    "bytes": 75892
+  },
+  "study": {
+    "role": "看书",
+    "bytes": 741298
+  },
+  "study_tired": {
+    "role": "看书累了",
+    "bytes": 739621
+  }
+}

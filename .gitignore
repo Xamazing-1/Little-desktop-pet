@@ -11,4 +11,8 @@ runtime/
 *.gguf
 src/installer/payload.zip
 src/installer/uninstall.exe
+# 开发素材：原始高清帧、生成中间图和角色设计源图，体积大，不进仓库也不进安装包
+assets/_gen/
+assets/body_v1_896/
+assets/character/
 
