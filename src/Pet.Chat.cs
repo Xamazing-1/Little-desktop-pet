@@ -311,7 +311,7 @@ namespace XiaoxiaoZhuochong
                     }
                 }
 
-                string done = ChatLogic.StripThink(full.ToString());
+                string done = ChatLogic.CutAtStop(ChatLogic.StripThink(full.ToString()));
                 // 气泡最多约 5 行（320 宽 / 15 号字），72 字以内最稳（4 行）
                 string shown = ChatLogic.Shorten(done, 72);
                 shown = ChatPersona.GuardReply(shown, profile);

@@ -27,6 +27,18 @@ namespace XiaoxiaoZhuochong
         public const double ChatFrequencyPenalty = 0.3;
         public const int ChatMaxTokens = 480;          // 日常闲聊偏上限，给思考段留余量
         public const int ChatMaxTokensComplex = 768;   // 只有长问题/明确要解释时才临时放开
+
+        // 出口禁用词：模型一旦吐出这些词，从这里直接截断，后面的内容不再显示。
+        // 同时作为请求里的 stop 序列，让服务端尽早停下，少浪费生成时间。
+        public static readonly string[] StopPhrases = new string[] {
+            "作为 AI 语言模型", "作为AI语言模型", "作为一个 AI 语言模型", "作为一个AI语言模型",
+            "作为 AI 助手", "作为AI助手", "作为一个 AI", "作为一个AI",
+            "我是人工智能", "我是一个人工智能", "我是 AI", "我是AI",
+            "我是一个助手", "我是一个 AI 助手", "我是一个AI助手",
+            "很高兴为您服务", "很高兴为你服务",
+            "请问还有什么可以帮您的吗", "请问还有什么可以帮你的吗",
+            "需要注意的是", "综上所述", "总的来说", "总而言之", "由此可见", "值得一提的是"
+        };
         // 用字符拼出标签，避免源码里出现像 XML 的字面量
         private static readonly string ThinkOpen = ((char)60) + "think" + ((char)62);
         private static readonly string ThinkClose = ((char)60) + "/think" + ((char)62);
@@ -98,6 +110,17 @@ namespace XiaoxiaoZhuochong
             sb.Append("\"top_k\":").Append(topK).Append(',');
             sb.Append("\"frequency_penalty\":").Append(frequencyPenalty.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
             sb.Append("\"max_tokens\":").Append(maxTokens).Append(',');
+            if (stream)
+            {
+                // 聊天请求带上停止词；记忆提取走 stream=false，不加，避免把 JSON 截断。
+                sb.Append("\"stop\":[");
+                for (int i = 0; i < StopPhrases.Length; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    sb.Append('"').Append(Escape(StopPhrases[i])).Append('"');
+                }
+                sb.Append("],");
+            }
             sb.Append("\"messages\":[");
             sb.Append("{\"role\":\"system\",\"content\":\"").Append(Escape(system)).Append("\"}");
             if (history != null)
@@ -242,6 +265,54 @@ namespace XiaoxiaoZhuochong
 
         // ------------------------------------------------------------ 文本整理
 
+        /// <summary>命中禁用词就从出现处截断；忽略空格、大小写和零宽字符，兼容模型自己加空格。</summary>
+        public static string CutAtStop(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string norm = StripForStopMatch(text);
+            int hit = -1;
+            for (int i = 0; i < StopPhrases.Length; i++)
+            {
+                string p = StripForStopMatch(StopPhrases[i]);
+                if (p.Length == 0) continue;
+                int at = norm.IndexOf(p, StringComparison.OrdinalIgnoreCase);
+                if (at >= 0 && (hit < 0 || at < hit)) hit = at;
+            }
+            if (hit < 0) return text;
+
+            int cut = OriginalStopIndex(text, hit);
+            string s = text.Substring(0, cut).Trim();
+            // 截断处前面常留一个逗号/冒号，顺手去掉，别让半句话挂在气泡里
+            s = s.TrimEnd(' ', '\t', '\r', '\n', '，', '、', ',', '；', ';', '：', ':');
+            return s.Trim();
+        }
+
+        private static bool IgnoreInStopMatch(char c)
+        {
+            return char.IsWhiteSpace(c) || c == '\u200B' || c == '\uFEFF';
+        }
+
+        private static string StripForStopMatch(string s)
+        {
+            StringBuilder sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+                if (!IgnoreInStopMatch(s[i])) sb.Append(s[i]);
+            return sb.ToString();
+        }
+
+        /// <summary>把去掉空白后的命中位置映射回原文位置。</summary>
+        private static int OriginalStopIndex(string text, int normalizedIndex)
+        {
+            int n = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (IgnoreInStopMatch(text[i])) continue;
+                if (n == normalizedIndex) return i;
+                n++;
+            }
+            return text.Length;
+        }
+
         /// <summary>去掉 R1 的 &lt;think&gt; 思考段（含未闭合的半截），只把最终回答留给用户看。</summary>
         public static string StripThink(string text)
         {
@@ -263,6 +334,7 @@ namespace XiaoxiaoZhuochong
         /// <summary>压成一句：合并空白、优先在句末标点截断，没有就硬截并补省略号。</summary>
         public static string Shorten(string text, int max)
         {
+            text = CutAtStop(text);
             if (string.IsNullOrEmpty(text)) return "";
             string s = text.Replace("\r", " ").Replace("\n", " ").Trim();
             while (s.Contains("  ")) s = s.Replace("  ", " ");

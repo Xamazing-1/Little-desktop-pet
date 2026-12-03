@@ -312,6 +312,10 @@ namespace XiaoxiaoZhuochong.Tests
             True("请求体 top_p 0.9", json.Contains("\"top_p\":0.9"), json);
             True("请求体 top_k 50", json.Contains("\"top_k\":50"), json);
             True("请求体频率惩罚 0.3", json.Contains("\"frequency_penalty\":0.3"), json);
+            True("请求体带 stop 列表", json.Contains("\"stop\":["), json);
+            True("stop 含需要注意的是", json.Contains("需要注意的是"), json);
+            string memJson = ChatLogic.BuildRequestJson("local", "sys", new ChatTurn[0], "q", 900, false, 0.2);
+            True("记忆提取不带 stop", !memJson.Contains("\"stop\""), memJson);
             Eq("日常闲聊长度 480", 480, ChatLogic.ReplyTokenBudget("今天好累呀"));
             Eq("复杂问题放开到 768", 768, ChatLogic.ReplyTokenBudget("能详细解释一下为什么会这样吗"));
             True("请求体 system 在前", json.IndexOf("sys") < json.IndexOf("在吗"), json);
@@ -350,6 +354,12 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("没有句号退到逗号", "abc，", ChatLogic.Shorten("abc，defg", 6));
             Eq("无标点硬截加省略号", "abcdefg…", ChatLogic.Shorten("abcdefghijklmn", 7));
             Eq("换行压成空格", "a b", ChatLogic.Shorten("a\nb", 10));
+            Eq("客服套话截断", "今天好累。", ChatLogic.CutAtStop("今天好累。很高兴为您服务，还有什么可以帮您的吗？"));
+            Eq("需要注意的是截断", "早点睡。", ChatLogic.CutAtStop("早点睡。需要注意的是别熬夜。"));
+            Eq("空格变体也截断", "我知道了。", ChatLogic.CutAtStop("我知道了。作为 AI 语言模型，我不能这样说。"));
+            Eq("开头命中截成空", "", ChatLogic.CutAtStop("作为一个AI，我不能这样说。"));
+            Eq("正常回答不动", "我陪着你。", ChatLogic.CutAtStop("我陪着你。"));
+            Eq("Shorten 也拦禁用词", "早点睡。", ChatLogic.Shorten("早点睡。综上所述，别熬夜。", 80));
 
             // 错误体：优先取 error.message
             Eq("错误信息取 message", "模型炸了", ChatLogic.ErrorMessage("{\"error\":{\"message\":\"模型炸了\"}}"));
@@ -371,6 +381,7 @@ namespace XiaoxiaoZhuochong.Tests
             True("只聊对方规则", prompt.Contains("只关心") && prompt.Contains("围绕对方"), null);
             True("不许扩展话题", prompt.Contains("不要主动把话题扩展"), null);
             True("不自称 AI", prompt.Contains("不要自称") && prompt.Contains("AI"), null);
+            True("禁用客服套话进人设", prompt.Contains("很高兴为您服务") && prompt.Contains("综上所述"), null);
             True("思考用我想一下", prompt.Contains("我想一下"), null);
 
             List<ChatMemory> mem = new List<ChatMemory>();
