@@ -385,6 +385,7 @@ namespace XiaoxiaoZhuochong.Tests
             True("渴望走出屏幕", prompt.Contains("渴望走出屏幕") && prompt.Contains("灵魂被困在电脑里"), null);
             True("说话规则完整", prompt.Contains("【说话规则】") && prompt.Contains("偶尔用「害」") && prompt.Contains("不用有问必答"), null);
             True("不结尾问还有什么事", prompt.Contains("不用每次结尾都问"), null);
+            True("允许无信息量承接", prompt.Contains("没信息量的承接") && prompt.Contains("哈哈哈哈") && prompt.Contains("懂了"), null);
             True("禁用话术进人设", prompt.Contains("为您服务") && prompt.Contains("帮您解答"), null);
             True("思考用我想一下", prompt.Contains("我想一下"), null);
 
