@@ -196,7 +196,8 @@ namespace XiaoxiaoZhuochong
             {
                 string err;
                 if (!AiEngine.EnsureStarted(out err)) { Log("memory ai fail " + err); return; }
-                string json = ChatLogic.BuildRequestJson("local", system, new ChatTurn[0], prompt, 900, false, 0.2);
+                string json = ChatLogic.BuildRequestJson("local", system, new ChatTurn[0], prompt,
+                    900, false, 0.2, 0.9, 50, 0.0);
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(AiEngine.BaseUrl + "/v1/chat/completions");
                 req.Method = "POST";
                 req.ContentType = "application/json";

@@ -1,4 +1,4 @@
-﻿// 小小桌宠 · 对话纯逻辑（不碰 WPF、不碰网络、可单测）
+// 小小桌宠 · 对话纯逻辑（不碰 WPF、不碰网络、可单测）
 // 只做四件事：拼人设、拼请求 JSON、解 SSE 增量、清理 R1 的思考段与长文本。
 // 端口、进程、窗口都在别的文件里；这里任何函数都能在 src\tests 里直接断言。
 
@@ -19,6 +19,14 @@ namespace XiaoxiaoZhuochong
     {
         public const int MaxUserChars = 300;     // 输入框硬上限，防止一句话把上下文撑爆
         public const int MaxHistoryTurns = 8;    // 只带最近 8 轮，7B 模型上下文小，多了反而乱
+        // 活人感采样：7B 模型温度压到 0.9，避免 1.0 以上开始胡言乱语；
+        // Top-P / Top-K 保留口语词的多样性，频率惩罚压住车轱辘话。
+        public const double ChatTemperature = 0.9;
+        public const double ChatTopP = 0.9;
+        public const int ChatTopK = 50;
+        public const double ChatFrequencyPenalty = 0.3;
+        public const int ChatMaxTokens = 480;          // 日常闲聊偏上限，给思考段留余量
+        public const int ChatMaxTokensComplex = 768;   // 只有长问题/明确要解释时才临时放开
         // 用字符拼出标签，避免源码里出现像 XML 的字面量
         private static readonly string ThinkOpen = ((char)60) + "think" + ((char)62);
         private static readonly string ThinkClose = ((char)60) + "/think" + ((char)62);
@@ -63,20 +71,33 @@ namespace XiaoxiaoZhuochong
             return sb.ToString();
         }
 
-        /// <summary>OpenAI 兼容的 chat/completions 请求体（llama-server 直接认）。</summary>
+        /// <summary>日常对话用：活人感采样参数，长度按问题复杂度临时放宽。</summary>
         public static string BuildRequestJson(string model, string system, ChatTurn[] history, string user, int maxTokens)
         {
-            return BuildRequestJson(model, system, history, user, maxTokens, true, 0.8);
+            return BuildRequestJson(model, system, history, user, maxTokens, true,
+                ChatTemperature, ChatTopP, ChatTopK, ChatFrequencyPenalty);
         }
 
         /// <summary>可指定流式与温度的版本；记忆提取用 stream=false / 低温度。</summary>
         public static string BuildRequestJson(string model, string system, ChatTurn[] history, string user,
                                               int maxTokens, bool stream, double temperature)
         {
+            return BuildRequestJson(model, system, history, user, maxTokens, stream,
+                temperature, ChatTopP, ChatTopK, ChatFrequencyPenalty);
+        }
+
+        /// <summary>完整版本：采样参数显式传入，记忆提取可以把频率惩罚降到 0，避免影响 JSON 结构。</summary>
+        public static string BuildRequestJson(string model, string system, ChatTurn[] history, string user,
+                                              int maxTokens, bool stream, double temperature,
+                                              double topP, int topK, double frequencyPenalty)
+        {
             StringBuilder sb = new StringBuilder(512);
             sb.Append("{\"model\":\"").Append(Escape(model)).Append("\",\"stream\":").Append(stream ? "true" : "false").Append(',');
             sb.Append("\"temperature\":").Append(temperature.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
-            sb.Append("\"top_p\":0.9,\"max_tokens\":").Append(maxTokens).Append(',');
+            sb.Append("\"top_p\":").Append(topP.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+            sb.Append("\"top_k\":").Append(topK).Append(',');
+            sb.Append("\"frequency_penalty\":").Append(frequencyPenalty.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+            sb.Append("\"max_tokens\":").Append(maxTokens).Append(',');
             sb.Append("\"messages\":[");
             sb.Append("{\"role\":\"system\",\"content\":\"").Append(Escape(system)).Append("\"}");
             if (history != null)
@@ -91,6 +112,20 @@ namespace XiaoxiaoZhuochong
             sb.Append(",{\"role\":\"user\",\"content\":\"").Append(Escape(user)).Append("\"}");
             sb.Append("]}");
             return sb.ToString();
+        }
+
+        /// <summary>日常闲聊给 480 token；长问题或明确要解释时才放到 768，别让小模型一开口就写小作文。</summary>
+        public static int ReplyTokenBudget(string user)
+        {
+            string s = (user ?? "").Trim();
+            if (s.Length >= 80) return ChatMaxTokensComplex;
+            string[] cues = new string[] {
+                "为什么", "解释", "详细", "分析", "方案", "比较", "区别",
+                "原理", "步骤", "代码", "帮我写", "总结", "建议", "原因"
+            };
+            for (int i = 0; i < cues.Length; i++)
+                if (s.IndexOf(cues[i], StringComparison.Ordinal) >= 0) return ChatMaxTokensComplex;
+            return ChatMaxTokens;
         }
 
         /// <summary>只留最近 max 轮，并把开头落单的 assistant 丢掉（历史必须从 user 开始才不别扭）。</summary>

@@ -1,4 +1,4 @@
-﻿// 小小桌宠 · 单元测试（不依赖 WPF、不依赖测试框架）
+// 小小桌宠 · 单元测试（不依赖 WPF、不依赖测试框架）
 // 编译：src\tests\run_tests.ps1 用 csc 直接编译 Logic.cs + Settings.cs + Lines.cs + Tests.cs
 // 运行：控制台输出 PASS/FAIL，全部通过返回 0，有失败返回 1。
 //
@@ -308,6 +308,12 @@ namespace XiaoxiaoZhuochong.Tests
             string json = ChatLogic.BuildRequestJson("local", "sys", hist, "你好", 320);
             True("请求体带 stream", json.Contains("\"stream\":true"), json);
             True("请求体带 max_tokens", json.Contains("\"max_tokens\":320"), json);
+            True("请求体温度 0.9", json.Contains("\"temperature\":0.9"), json);
+            True("请求体 top_p 0.9", json.Contains("\"top_p\":0.9"), json);
+            True("请求体 top_k 50", json.Contains("\"top_k\":50"), json);
+            True("请求体频率惩罚 0.3", json.Contains("\"frequency_penalty\":0.3"), json);
+            Eq("日常闲聊长度 480", 480, ChatLogic.ReplyTokenBudget("今天好累呀"));
+            Eq("复杂问题放开到 768", 768, ChatLogic.ReplyTokenBudget("能详细解释一下为什么会这样吗"));
             True("请求体 system 在前", json.IndexOf("sys") < json.IndexOf("在吗"), json);
             True("请求体 user 在最后", json.LastIndexOf("你好") > json.LastIndexOf("在呀"), json);
             True("请求体以 messages 收尾", json.EndsWith("]}"), json);
@@ -410,6 +416,7 @@ namespace XiaoxiaoZhuochong.Tests
             string summaryReq = ChatLogic.BuildRequestJson("local", "sys", new ChatTurn[0], "q", 260, false, 0.2);
             True("记忆请求非流式", summaryReq.Contains("\"stream\":false"), summaryReq);
             True("记忆请求温度低", summaryReq.Contains("\"temperature\":0.2"), summaryReq);
+            True("记忆请求不惩罚频率", summaryReq.Contains("\"frequency_penalty\":0"), summaryReq);
         }
 
         // ---------------------------------------------------------------- 记忆梯度
