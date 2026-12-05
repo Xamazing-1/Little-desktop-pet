@@ -97,7 +97,6 @@ namespace XiaoxiaoZhuochong
             tools.Children.Add(DouyinButton("消息", delegate { DouyinOpenMessages(); }));
             tools.Children.Add(DouyinButton("识别互关", delegate { DouyinManageContacts(); }));
             tools.Children.Add(DouyinButton("白名单", delegate { DouyinManageContacts(); }));
-            tools.Children.Add(DouyinButton("分享链接", delegate { DouyinShare(); }));
             tools.Children.Add(DouyinButton("聊天", delegate { DouyinChat(); }));
             Grid.SetColumn(tools, 1);
             barGrid.Children.Add(tools);
@@ -1153,27 +1152,12 @@ namespace XiaoxiaoZhuochong
             return false;
         }
 
-        private void DouyinShare()
-        {
-            string prefill = "https://";
-            try
-            {
-                if (Clipboard.ContainsText())
-                {
-                    string clipUrl = DouyinShareLogic.ExtractDouyinUrl(Clipboard.GetText());
-                    if (clipUrl.Length > 0) prefill = DouyinShareLogic.BuildShareMessage("", clipUrl);
-                }
-            }
-            catch { }
-            DouyinCompose("分享抖音视频", "粘贴抖音视频链接，可以加一句推荐语；只发给白名单里的人：", prefill, true);
-        }
-
         private void DouyinChat()
         {
             DouyinCompose("用抖音聊天", "想对白名单里的人说什么：", "");
         }
 
-        private async void DouyinCompose(string title, string hint, string prefill, bool shareMode = false)
+        private async void DouyinCompose(string title, string hint, string prefill)
         {
             if (DouyinCfg.Allowed.Count == 0)
             {
@@ -1187,7 +1171,7 @@ namespace XiaoxiaoZhuochong
                 SetDouyinStatus("先扫码登录，再发消息。");
                 return;
             }
-            DouyinComposeWindow dlg = new DouyinComposeWindow(title, hint, prefill, DouyinCfg.Allowed, CuteFont, shareMode);
+            DouyinComposeWindow dlg = new DouyinComposeWindow(title, hint, prefill, DouyinCfg.Allowed, CuteFont);
             if (dlg.ShowDialog() == true)
             {
                 await DouyinSendAsync(dlg.Contact, dlg.Message);

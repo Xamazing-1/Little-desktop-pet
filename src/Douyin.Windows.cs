@@ -184,7 +184,7 @@ namespace XiaoxiaoZhuochong
         public string Message = "";
 
         public DouyinComposeWindow(string title, string hint, string prefill,
-            List<string> contacts, FontFamily fontFamily, bool shareMode = false)
+            List<string> contacts, FontFamily fontFamily)
         {
             FontFamily font = fontFamily ?? new FontFamily("Microsoft YaHei UI");
             Title = title;
@@ -272,18 +272,6 @@ namespace XiaoxiaoZhuochong
                 {
                     MessageBox.Show(this, "先选联系人，再写点内容。", "还差一点");
                     return;
-                }
-                if (shareMode)
-                {
-                    string url = DouyinShareLogic.ExtractDouyinUrl(m);
-                    if (url.Length == 0 || !DouyinShareLogic.IsVideoUrl(url))
-                    {
-                        MessageBox.Show(this,
-                            "这里没有能识别的抖音视频链接。\n请粘贴 www.douyin.com/video/... 或 v.douyin.com/... 的链接。",
-                            "视频链接不对");
-                        return;
-                    }
-                    m = DouyinShareLogic.NormalizeShareMessage(m);
                 }
                 Contact = c;
                 Message = m;
