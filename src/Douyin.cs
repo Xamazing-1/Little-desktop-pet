@@ -19,6 +19,8 @@ namespace XiaoxiaoZhuochong
     {
         private Window douyinWin;
         private WebView2 douyinWeb;
+        private CoreWebView2Environment douyinEnv;
+        private Task<CoreWebView2Environment> douyinEnvTask;
         private TextBlock douyinStatus;
         private bool douyinInit;
         private bool douyinContactsOpening;
@@ -146,15 +148,34 @@ namespace XiaoxiaoZhuochong
             catch { }
         }
 
+        private async Task<CoreWebView2Environment> EnsureDouyinEnvAsync()
+        {
+            if (douyinEnv != null) return douyinEnv;
+            if (douyinEnvTask == null)
+            {
+                string udf = Path.Combine(AppDir, "data", "douyin_web");
+                if (!Directory.Exists(udf)) Directory.CreateDirectory(udf);
+                douyinEnvTask = CoreWebView2Environment.CreateAsync(null, udf, null);
+            }
+            try
+            {
+                douyinEnv = await douyinEnvTask;
+                return douyinEnv;
+            }
+            catch
+            {
+                douyinEnvTask = null;
+                throw;
+            }
+        }
+
         private async void InitDouyinWeb()
         {
             if (douyinInit || douyinWeb == null) return;
             douyinInit = true;
             try
             {
-                string udf = Path.Combine(AppDir, "data", "douyin_web");
-                if (!Directory.Exists(udf)) Directory.CreateDirectory(udf);
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, udf, null);
+                CoreWebView2Environment env = await EnsureDouyinEnvAsync();
                 await douyinWeb.EnsureCoreWebView2Async(env);
                 if (douyinWeb == null || douyinWeb.CoreWebView2 == null) return;
                 douyinWeb.CoreWebView2.Settings.AreDevToolsEnabled = false;
@@ -262,20 +283,18 @@ namespace XiaoxiaoZhuochong
                 SetDouyinStatus("先在窗口里完成扫码登录。");
                 return;
             }
-            string js = @"(function(){
-                var all=document.querySelectorAll('a,button,div,span');
-                for(var i=0;i<all.length;i++){
-                    var e=all[i];
-                    if(!e.getClientRects().length) continue;
-                    var t=(e.innerText||'').trim();
-                    if(t==='消息'){ e.click(); return '1'; }
-                }
-                return '0';
-            })()";
             SetDouyinStatus("正在打开消息页…");
-            string r = await DouyinEvalAsync(js);
-            if (r == "1") SetDouyinStatus("消息页已打开。");
-            else SetDouyinStatus("没找到「消息」入口，请手动点顶部消息。");
+            try
+            {
+                // 网页版消息页只能用 /chat?isPopup=1；/message 会 404。
+                douyinWeb.CoreWebView2.Navigate("https://www.douyin.com/chat?isPopup=1");
+                await Task.Delay(2500);
+                SetDouyinStatus("消息页已打开。");
+            }
+            catch (Exception ex)
+            {
+                SetDouyinStatus("消息页打开失败：" + ex.Message);
+            }
         }
 
         private sealed class DouyinUser
@@ -667,6 +686,14 @@ namespace XiaoxiaoZhuochong
                 {
                     DouyinCfg.SetAllowed(dlg.Selected);
                     DouyinCfg.Save();
+                    douyinMonitorPrimed = false;
+                    if (DouyinCfg.Allowed.Count == 0) StopDouyinMonitor();
+                    else if (DouyinCfg.AutoReply)
+                    {
+                        // 白名单可能是刚扫码登录后才选的；重启隐藏页，确保带上新的登录态。
+                        StopDouyinMonitor();
+                        StartDouyinMonitor();
+                    }
                     SetDouyinStatus("已保存白名单：允许 " + DouyinCfg.Allowed.Count + " 个互关用户聊天。");
                     Say("抖音白名单记好了，只和这些互关的人说话。", 4.5);
                 }
@@ -712,15 +739,26 @@ namespace XiaoxiaoZhuochong
             await Task.Delay(1200);
 
             string selectJs = @"(function(name){
-                var sel='[data-e2e*=conversation],[data-e2e*=message],[data-e2e*=chat],[class*=conversation],[class*=Conversation],[class*=session],[class*=Session],[class*=contact],[class*=Contact]';
-                var nodes=document.querySelectorAll(sel);
-                for(var i=0;i<nodes.length;i++){
-                    var el=nodes[i];
-                    if(!el.getClientRects().length) continue;
-                    var t=(el.innerText||'').trim().split(/\n/)[0].trim();
-                    if(t===name){ el.click(); return '1'; }
-                }
-                return '0';
+                try{
+                    var items=document.querySelectorAll('[data-e2e=""conversation-item""]');
+                    for(var i=0;i<items.length;i++){
+                        var el=items[i];
+                        var t=el.querySelector('.conversationConversationItemtitle');
+                        if(!t) continue;
+                        if((t.textContent||'').trim()!==name) continue;
+                        function fire(node,type){
+                            var ev;
+                            try{ ev=new PointerEvent(type,{bubbles:true,cancelable:true,view:window,pointerId:1}); }
+                            catch(e){ ev=new MouseEvent(type,{bubbles:true,cancelable:true,view:window}); }
+                            node.dispatchEvent(ev);
+                        }
+                        fire(t,'pointerdown'); fire(t,'mousedown');
+                        fire(t,'pointerup'); fire(t,'mouseup');
+                        t.click();
+                        return '1';
+                    }
+                    return '0';
+                }catch(e){return 'ERR';}
             })(" + JsQuote(contact) + ")";
             SetDouyinStatus("正在打开和「" + contact + "」的聊天…");
             string picked = await DouyinEvalAsync(selectJs);
@@ -733,38 +771,59 @@ namespace XiaoxiaoZhuochong
 
             await Task.Delay(1200);
             string sendJs = @"(function(msg){
-                var edit=null, fallback=null;
-                var es=document.querySelectorAll('[contenteditable=true],textarea');
-                for(var i=0;i<es.length;i++){
-                    if(!es[i].getClientRects().length) continue;
-                    fallback=es[i];
-                    var ph=(es[i].getAttribute('placeholder')||es[i].getAttribute('aria-label')||'');
-                    if(ph.indexOf('消息')>=0||ph.indexOf('发送')>=0){ edit=es[i]; break; }
-                }
-                if(!edit) edit=fallback;
-                if(!edit) return 'NO_EDIT';
-                edit.focus();
-                if(edit.tagName==='TEXTAREA'){
-                    var setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
-                    setter.call(edit,msg);
-                    edit.dispatchEvent(new Event('input',{bubbles:true}));
-                }else{
-                    document.execCommand('selectAll',false,null);
-                    document.execCommand('insertText',false,msg);
-                }
-                var bs=document.querySelectorAll('button,[role=button]');
-                for(var j=0;j<bs.length;j++){
-                    var t=(bs[j].innerText||'').trim();
-                    if(t==='发送'||t==='Send'){ bs[j].click(); return 'SENT'; }
-                }
-                edit.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
-                return 'ENTER';
+                try{
+                    var box=document.querySelector('[data-e2e=""msg-input""]');
+                    var edit=box;
+                    if(box && !(box.isContentEditable||box.tagName==='TEXTAREA')){
+                        edit=box.querySelector('[contenteditable=""true""],textarea');
+                    }
+                    if(!edit){
+                        var es=document.querySelectorAll('[contenteditable=""true""],textarea');
+                        for(var i=0;i<es.length;i++){
+                            if(!es[i].getClientRects().length) continue;
+                            var ph=(es[i].getAttribute('placeholder')||es[i].getAttribute('aria-label')||'');
+                            if(ph.indexOf('消息')>=0||ph.indexOf('发送')>=0){ edit=es[i]; break; }
+                        }
+                    }
+                    if(!edit) return 'NO_EDIT';
+                    edit.focus();
+                    if(edit.tagName==='TEXTAREA'){
+                        var setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
+                        setter.call(edit,msg);
+                        edit.dispatchEvent(new Event('input',{bubbles:true}));
+                    }else{
+                        var range=document.createRange();
+                        range.selectNodeContents(edit);
+                        var sel=window.getSelection();
+                        sel.removeAllRanges();
+                        sel.addRange(range);
+                        document.execCommand('insertText',false,msg);
+                        edit.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:msg}));
+                    }
+                    var send=document.querySelector('button[data-e2e=""msg-send""],button[aria-label=""发送""],[role=button][aria-label=""发送""]');
+                    if(send && send.getClientRects().length){ send.click(); return 'SENT'; }
+                    var bs=document.querySelectorAll('button,[role=button]');
+                    for(var j=0;j<bs.length;j++){
+                        var t=(bs[j].innerText||'').trim();
+                        if(t==='发送'||t==='Send'){ bs[j].click(); return 'SENT'; }
+                    }
+                    edit.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
+                    edit.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
+                    return 'ENTER';
+                }catch(e){return 'ERR:'+e.message;}
             })(" + JsQuote(text) + ")";
             string r = await DouyinEvalAsync(sendJs);
             if (r == "SENT" || r == "ENTER")
             {
-                SetDouyinStatus("已发送给「" + contact + "」。");
-                return true;
+                await Task.Delay(1300);
+                List<DouyinTextMessage> after = ParseDouyinMessages(await DouyinEvalB64Async(DouyinMonitorMessagesJs));
+                bool ok = after.Count > 0 && after[0].FromMe
+                          && string.Equals(after[0].Text, text, StringComparison.Ordinal);
+                if (ok)
+                {
+                    SetDouyinStatus("已发送给「" + contact + "」。");
+                    return true;
+                }
             }
             try { Clipboard.SetText(text); } catch { }
             SetDouyinStatus("没找到输入框/发送按钮，已复制内容，请在抖音里粘贴发送。");

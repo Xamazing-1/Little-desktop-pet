@@ -460,6 +460,7 @@ private double hungerBase = 22.0;
             ClampToScreen();
             if (AffTier() == 0) GoCorner(false);      // 抗拒期只在右下角蹲着
             BuildTray();
+            if (DouyinCfg.AutoReply) StartDouyinMonitor();
             if (AffTier() == 0)
                 Say("……哼。", 4.0);
             else
@@ -481,6 +482,7 @@ private double hungerBase = 22.0;
         {
             closingApp = true;
             HideChat();
+            StopDouyinMonitor();
             AiEngine.Stop();            // 把 llama-server 一起带走，别留后台进程
             cfg.X = Left;
             cfg.Y = Top;
@@ -493,6 +495,7 @@ private double hungerBase = 22.0;
         {
             closingApp = true;
             HideChat();
+            StopDouyinMonitor();
             AiEngine.Stop();
             cfg.X = Left;
             cfg.Y = Top;

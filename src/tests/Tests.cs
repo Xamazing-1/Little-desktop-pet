@@ -639,16 +639,19 @@ namespace XiaoxiaoZhuochong.Tests
         private static void TestDouyinConfig()
         {
             DouyinConfig c = new DouyinConfig();
+            Eq("抖音默认自动回复开", true, c.AutoReply);
             c.ReadLines(new string[]
             {
                 "# 注释",
                 "auto_send=0",
+                "auto_reply=1",
                 "allow=阿蓝|阿枫",
                 "allow=阿蓝",
                 "allow=",
                 "unknown=1"
             });
             Eq("抖音读 auto_send=0", false, c.AutoSend);
+            Eq("抖音读 auto_reply=1", true, c.AutoReply);
             Eq("抖音白名单去重", 2, c.Allowed.Count);
             Eq("抖音白名单阿蓝", true, c.IsAllowed("阿蓝"));
             Eq("抖音白名单阿枫", true, c.IsAllowed(" 阿枫 "));
@@ -661,11 +664,14 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("抖音清理竖线", "阿紫", DouyinConfig.Clean("阿紫|"));
 
             c.AutoSend = true;
+            c.AutoReply = true;
             string[] lines = c.ToLines();
             True("抖音落盘带 auto_send", Array.IndexOf(lines, "auto_send=1") >= 0, string.Join("\n", lines));
+            True("抖音落盘带 auto_reply", Array.IndexOf(lines, "auto_reply=1") >= 0, string.Join("\n", lines));
             DouyinConfig round = new DouyinConfig();
             round.ReadLines(lines);
             Eq("抖音落盘读回 auto_send", true, round.AutoSend);
+            Eq("抖音落盘读回 auto_reply", true, round.AutoReply);
             Eq("抖音落盘读回数量", 2, round.Allowed.Count);
 
             string clean = DouyinConfig.Clean("  阿蓝\r\n阿枫|  ");

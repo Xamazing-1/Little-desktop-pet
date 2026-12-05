@@ -488,8 +488,28 @@ namespace XiaoxiaoZhuochong
                 DouyinConfig c = DouyinConfig.Load();
                 c.AutoSend = douyinAuto.Checked;
                 c.Save();
+                douyinCfg = c;
             };
             douyin.DropDownItems.Add(douyinAuto);
+            WF.ToolStripMenuItem douyinReply = new WF.ToolStripMenuItem("白名单消息自动回复");
+            douyinReply.CheckOnClick = true;
+            douyinReply.Checked = DouyinConfig.Load().AutoReply;
+            douyinReply.Click += delegate
+            {
+                DouyinConfig c = DouyinConfig.Load();
+                c.AutoReply = douyinReply.Checked;
+                c.Save();
+                douyinCfg = c;
+                if (c.AutoReply)
+                {
+                    if (!c.AutoSend) Say("先把「白名单内自动发送」也打开，我才敢回消息。", 5.0);
+                    else if (c.Allowed.Count == 0) Say("先识别互关、选好白名单，我才有能回的人。", 5.0);
+                    else Say("好，我只回白名单里的人，每 90 秒最多一句。", 5.0);
+                    StartDouyinMonitor(true);
+                }
+                else StopDouyinMonitor();
+            };
+            douyin.DropDownItems.Add(douyinReply);
             m.Items.Add(douyin);
 
             // 坐下 / 站起：同一时刻只留一个——站着只给「坐下」，坐着只给「站起来」

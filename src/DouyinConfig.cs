@@ -1,4 +1,4 @@
-// 抖音白名单配置：只存“允许聊天的人”和是否直接发送，不存账号、密码、Cookie 或验证码。
+// 抖音白名单配置：只存“允许聊天的人”、是否直接发送和是否自动回复，不存账号、密码、Cookie 或验证码。
 // 登录态由 WebView2 自己的用户目录 data\douyin_web 保存，桌宠不读取、不导出。
 
 using System;
@@ -11,6 +11,7 @@ namespace XiaoxiaoZhuochong
     internal sealed class DouyinConfig
     {
         public bool AutoSend = true;
+        public bool AutoReply = true;
         public readonly List<string> Allowed = new List<string>();
 
         public static string ConfigPath
@@ -78,6 +79,10 @@ namespace XiaoxiaoZhuochong
                 {
                     AutoSend = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase));
                 }
+                else if (key == "auto_reply")
+                {
+                    AutoReply = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase));
+                }
                 else if (key == "allow" || key == "allowed")
                 {
                     // 兼容早期用 | 分隔的一行写法
@@ -96,6 +101,7 @@ namespace XiaoxiaoZhuochong
             List<string> lines = new List<string>();
             lines.Add("# 小小桌宠 · 抖音白名单；这里不保存账号密码，登录态在 data\\douyin_web");
             lines.Add("auto_send=" + (AutoSend ? "1" : "0"));
+            lines.Add("auto_reply=" + (AutoReply ? "1" : "0"));
             for (int i = 0; i < Allowed.Count; i++) lines.Add("allow=" + Allowed[i]);
             return lines.ToArray();
         }
