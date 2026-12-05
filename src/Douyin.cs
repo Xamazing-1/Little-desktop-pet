@@ -374,6 +374,11 @@ namespace XiaoxiaoZhuochong
 
         private async void DouyinOpenMessages(bool announce = true)
         {
+            await OpenDouyinMessagesAsync(announce);
+        }
+
+        private async Task OpenDouyinMessagesAsync(bool announce = true)
+        {
             if (douyinWeb == null || douyinWeb.CoreWebView2 == null)
             {
                 SetDouyinStatus("先在窗口里完成扫码登录。");
@@ -832,8 +837,7 @@ namespace XiaoxiaoZhuochong
             }
 
             SetDouyinStatus("先把消息页打开…");
-            DouyinOpenMessages(false);
-            await Task.Delay(2600);
+            await OpenDouyinMessagesAsync(false);
 
             string selectJs = @"(function(name){
                 try{
