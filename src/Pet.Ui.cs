@@ -472,11 +472,11 @@ namespace XiaoxiaoZhuochong
             talk.DropDownItems.Add(Mi("重新进行初次设定…", delegate { ResetProfile(); }));
             m.Items.Add(talk);
 
-            // 刷抖音单独一项：扫码登录、识别联系人、白名单、分享和聊天
+            // 刷抖音单独一项：扫码登录、识别互关、白名单、分享和聊天
             WF.ToolStripMenuItem douyin = new WF.ToolStripMenuItem("刷抖音");
             douyin.DropDownItems.Add(Mi("打开抖音（扫码登录）…", delegate { OpenDouyin(); }));
             douyin.DropDownItems.Add(Mi("打开消息页", delegate { DouyinOpenMessages(); }));
-            douyin.DropDownItems.Add(Mi("识别联系人 / 允许聊天的人…", delegate { DouyinManageContacts(); }));
+            douyin.DropDownItems.Add(Mi("识别互关 / 允许聊天的人…", delegate { DouyinManageContacts(); }));
             douyin.DropDownItems.Add(Mi("分享抖音视频…", delegate { DouyinShare(); }));
             douyin.DropDownItems.Add(Mi("用抖音聊天…", delegate { DouyinChat(); }));
             douyin.DropDownItems.Add(Sep());

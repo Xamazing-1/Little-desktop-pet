@@ -85,7 +85,7 @@ namespace XiaoxiaoZhuochong
             tools.Orientation = Orientation.Horizontal;
             tools.HorizontalAlignment = HorizontalAlignment.Right;
             tools.Children.Add(DouyinButton("消息", delegate { DouyinOpenMessages(); }));
-            tools.Children.Add(DouyinButton("识别联系人", delegate { DouyinManageContacts(); }));
+            tools.Children.Add(DouyinButton("识别互关", delegate { DouyinManageContacts(); }));
             tools.Children.Add(DouyinButton("白名单", delegate { DouyinManageContacts(); }));
             tools.Children.Add(DouyinButton("分享视频", delegate { DouyinShare(); }));
             tools.Children.Add(DouyinButton("聊天", delegate { DouyinChat(); }));
@@ -167,7 +167,7 @@ namespace XiaoxiaoZhuochong
                 };
                 douyinWeb.NavigationCompleted += delegate
                 {
-                    SetDouyinStatus("已打开抖音网页；请点右上角登录/扫码。登录后点「识别联系人」。");
+                    SetDouyinStatus("已打开抖音网页；请点右上角登录/扫码。登录后点「识别互关」。");
                 };
                 douyinWeb.Source = new Uri("https://www.douyin.com/");
                 SetDouyinStatus("网页加载中…；登录态只保存在本机 data\\douyin_web");
@@ -266,7 +266,7 @@ namespace XiaoxiaoZhuochong
                 var all=document.querySelectorAll('a,button,div,span');
                 for(var i=0;i<all.length;i++){
                     var e=all[i];
-                    if(!e.offsetParent) continue;
+                    if(!e.getClientRects().length) continue;
                     var t=(e.innerText||'').trim();
                     if(t==='消息'){ e.click(); return '1'; }
                 }
@@ -274,43 +274,369 @@ namespace XiaoxiaoZhuochong
             })()";
             SetDouyinStatus("正在打开消息页…");
             string r = await DouyinEvalAsync(js);
-            if (r == "1") SetDouyinStatus("消息页已打开；点「识别联系人」扫描当前列表。");
-            else SetDouyinStatus("没找到「消息」入口，请手动点顶部消息，再点「识别联系人」。");
+            if (r == "1") SetDouyinStatus("消息页已打开。");
+            else SetDouyinStatus("没找到「消息」入口，请手动点顶部消息。");
         }
 
-        private async Task<List<string>> DouyinScanContactsAsync()
+        private sealed class DouyinUser
         {
-            string js = @"(function(){
-                try{
-                    var out=[], seen={};
-                    var nodes=document.querySelectorAll('[data-e2e*=conversation],[data-e2e*=message],[data-e2e*=chat],[class*=conversation],[class*=Conversation],[class*=session],[class*=Session],[class*=contact],[class*=Contact]');
-                    for(var i=0;i<nodes.length;i++){
-                        var el=nodes[i];
-                        if(!el.offsetParent) continue;
-                        var text=(el.innerText||'').trim();
-                        if(!text) continue;
-                        var first=text.split(/\n/)[0].trim();
-                        if(first.length<1||first.length>24) continue;
-                        if(/^(消息|通知|抖音|搜索|发送|新建|更多|全部|朋友|关注|推荐)$/.test(first)) continue;
-                        if(seen[first]) continue;
-                        seen[first]=1; out.push(first);
-                        if(out.length>=200) break;
-                    }
-                    return btoa(unescape(encodeURIComponent(out.join('\n'))));
-                }catch(e){ return btoa(''); }
-            })()";
-            string txt = await DouyinEvalB64Async(js);
-            List<string> list = new List<string>();
-            if (txt != null)
-            {
-                string[] parts = txt.Split('\n');
-                for (int i = 0; i < parts.Length; i++)
-                {
-                    string s = DouyinConfig.Clean(parts[i]);
-                    if (s.Length > 0 && !list.Contains(s)) list.Add(s);
+            public string Name;
+            public string Id;
+            public bool Mutual;
+        }
+
+        // 右上角头像：只找页面顶部右侧、尺寸像头像的元素，避免误点视频作者头像。
+        private const string DouyinAvatarJs = @"(function(){
+            try{
+                var all=document.querySelectorAll('img,[data-e2e*=avatar],[class*=avatar]');
+                var best=null, br=-1;
+                for(var i=0;i<all.length;i++){
+                    var e=all[i];
+                    if(!e.getClientRects().length) continue;
+                    var r=e.getBoundingClientRect();
+                    if(r.width<14||r.height<14) continue;
+                    if(r.width>140||r.height>140) continue;
+                    if(r.top>190||r.right<window.innerWidth*0.62) continue;
+                    if(r.right>br){br=r.right;best=e;}
                 }
+                if(!best) return 'NO_AVATAR';
+                var el=best;
+                for(var k=0;k<6&&el;k++){
+                    var tag=(el.tagName||'').toUpperCase();
+                    if(tag==='A'||tag==='BUTTON'||el.getAttribute('role')==='button') break;
+                    el=el.parentElement;
+                }
+                (el||best).click();
+                return '1';
+            }catch(e){return 'ERR';}
+        })()";
+
+        private const string DouyinProfileMenuJs = @"(function(){
+            try{
+                var all=document.querySelectorAll('a,button,div,span,li');
+                for(var i=0;i<all.length;i++){
+                    var e=all[i];
+                    if(!e.getClientRects().length) continue;
+                    var t=(e.innerText||'').trim();
+                    if(t!=='个人主页'&&t!=='我的主页'&&t!=='个人中心') continue;
+                    var el=e;
+                    for(var k=0;k<5&&el;k++){
+                        var tag=(el.tagName||'').toUpperCase();
+                        if(tag==='A'||tag==='BUTTON'||el.getAttribute('role')==='button') break;
+                        el=el.parentElement;
+                    }
+                    (el||e).click();
+                    return '1';
+                }
+                return '0';
+            }catch(e){return 'ERR';}
+        })()";
+
+        private static string DouyinClickStatJs(bool followers)
+        {
+            string label = followers ? "粉丝" : "关注";
+            return @"(function(){
+                var label=" + JsQuote(label) + @";
+                var all=document.querySelectorAll('a,button,div,span,p,strong');
+                var fallback=null;
+                for(var i=0;i<all.length;i++){
+                    var e=all[i];
+                    if(!e.getClientRects().length) continue;
+                    var t=(e.innerText||'').trim();
+                    if(!new RegExp('^'+label+'\\s*\\d*$').test(t)) continue;
+                    var p=e, nearStats=false;
+                    for(var j=0;j<5&&p;j++){
+                        var pt=(p.innerText||'');
+                        if(pt.indexOf('粉丝')>=0&&pt.indexOf('获赞')>=0){ nearStats=true; break; }
+                        p=p.parentElement;
+                    }
+                    if(nearStats){ e.click(); return '1'; }
+                    if(!fallback) fallback=e;
+                }
+                if(fallback){ fallback.click(); return '1'; }
+                return '0';
+            })()";
+        }
+
+        private const string DouyinEscapeJs = @"(function(){
+            try{
+                var all=document.querySelectorAll('[aria-label*=关闭],[aria-label*=Close],[class*=close],[class*=Close]');
+                for(var i=0;i<all.length;i++){
+                    var e=all[i];
+                    if(!e.getClientRects().length) continue;
+                    var r=e.getBoundingClientRect();
+                    if(r.width<8||r.height<8) continue;
+                    e.click();
+                    break;
+                }
+                document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true}));
+                return '1';
+            }catch(e){return '0';}
+        })()";
+
+        private const string DouyinExtractUsersJs = @"(function(){
+            try{
+                var out=[], seen={};
+                var as=document.querySelectorAll('a[href*=""/user/""]');
+                for(var i=0;i<as.length;i++){
+                    var a=as[i];
+                    if(!a.getClientRects().length) continue;
+                    var href=a.getAttribute('href')||'';
+                    if(!href||href.indexOf('/user/self')>=0) continue;
+                    var text=(a.innerText||'').trim();
+                    var name=text.split(/\n/)[0].trim();
+                    if(!name){
+                        var im=a.querySelector('img');
+                        if(im) name=(im.alt||'').replace(/头像$/,'').trim();
+                    }
+                    name=name.replace(/^@/,'').replace(/头像$/,'').trim();
+                    if(name.length<1||name.length>30) continue;
+                    if(/^(关注|粉丝|作品|喜欢|收藏|编辑资料|私信|分享|更多|已关注|互相关注|互关)$/.test(name)) continue;
+                    var key=href.split('?')[0];
+                    if(seen[key]) continue;
+                    seen[key]=1;
+                    var card=null, p=a.parentElement;
+                    for(var k=0;k<8&&p;k++){
+                        var links=p.querySelectorAll('a[href*=""/user/""]');
+                        var keys={}, cnt=0;
+                        for(var q=0;q<links.length;q++){
+                            var kh=(links[q].getAttribute('href')||'').split('?')[0];
+                            if(!kh||keys[kh]) continue;
+                            keys[kh]=1; cnt++;
+                        }
+                        if(cnt>1) break;
+                        if(cnt===1) card=p;
+                        p=p.parentElement;
+                    }
+                    var full=card?(card.innerText||''):text;
+                    var mutual=/互相关注|互关|相互关注/.test(full)?'1':'0';
+                    out.push(name.replace(/\t/g,' ')+'\t'+href+'\t'+mutual);
+                    if(out.length>=400) break;
+                }
+                return btoa(unescape(encodeURIComponent(out.join('\n'))));
+            }catch(e){return btoa('');}
+        })()";
+
+        private const string DouyinScrollListJs = @"(function(){
+            try{
+                var best=null, area=0;
+                var all=document.querySelectorAll('div');
+                for(var i=0;i<all.length;i++){
+                    var e=all[i];
+                    if(!e.getClientRects().length) continue;
+                    if(e.scrollHeight<=e.clientHeight+40) continue;
+                    if(e.clientHeight<180) continue;
+                    if(e.querySelectorAll('a[href*=""/user/""]').length<2) continue;
+                    var a=e.clientWidth*e.clientHeight;
+                    if(a>area){ area=a; best=e; }
+                }
+                if(best){ best.scrollTop=best.scrollHeight; return '1'; }
+                window.scrollTo(0,document.body.scrollHeight);
+                return '0';
+            }catch(e){return '0';}
+        })()";
+
+        private static bool DouyinAcceptName(string n)
+        {
+            if (n == null) return false;
+            if (n.Length < 1 || n.Length > 24) return false;
+            switch (n)
+            {
+                case "关注":
+                case "粉丝":
+                case "作品":
+                case "喜欢":
+                case "收藏":
+                case "编辑资料":
+                case "私信":
+                case "分享":
+                case "更多":
+                case "已关注":
+                case "互相关注":
+                case "互关":
+                case "消息":
+                case "搜索":
+                    return false;
+            }
+            return true;
+        }
+
+        private static string DouyinUserKey(DouyinUser u)
+        {
+            if (u == null) return "";
+            if (!string.IsNullOrEmpty(u.Id))
+            {
+                int q = u.Id.IndexOf('?');
+                return q >= 0 ? u.Id.Substring(0, q) : u.Id;
+            }
+            return "n:" + (u.Name ?? "").ToLowerInvariant();
+        }
+
+        private static void DouyinMergeUser(List<DouyinUser> list, DouyinUser u)
+        {
+            string key = DouyinUserKey(u);
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (DouyinUserKey(list[i]) != key) continue;
+                if (u.Mutual) list[i].Mutual = true;
+                return;
+            }
+            list.Add(u);
+        }
+
+        private async Task<List<DouyinUser>> DouyinExtractUsersAsync()
+        {
+            List<DouyinUser> list = new List<DouyinUser>();
+            string txt = await DouyinEvalB64Async(DouyinExtractUsersJs);
+            if (string.IsNullOrEmpty(txt)) return list;
+            string[] lines = txt.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string[] f = lines[i].Split('\t');
+                if (f.Length < 3) continue;
+                string name = DouyinConfig.Clean(f[0]);
+                if (!DouyinAcceptName(name)) continue;
+                DouyinUser u = new DouyinUser();
+                u.Name = name;
+                u.Id = f[1].Trim();
+                u.Mutual = f[2].Trim() == "1";
+                DouyinMergeUser(list, u);
             }
             return list;
+        }
+
+        // 先点头像进个人主页；头像菜单没出现时直接打开 /user/self 兜底。
+        private async Task<bool> DouyinOpenProfileAsync()
+        {
+            SetDouyinStatus("正在点右上角头像…");
+            string avatar = await DouyinEvalAsync(DouyinAvatarJs);
+            if (avatar == "1")
+            {
+                await Task.Delay(800);
+                string url = await DouyinEvalAsync("location.href");
+                if (url.IndexOf("/user/", StringComparison.Ordinal) < 0)
+                {
+                    string menu = await DouyinEvalAsync(DouyinProfileMenuJs);
+                    if (menu == "1") await Task.Delay(1600);
+                }
+            }
+            else
+            {
+                SetDouyinStatus("没找到头像，可能还没扫码登录。");
+            }
+
+            string here = await DouyinEvalAsync("location.href");
+            if (here.IndexOf("/user/", StringComparison.Ordinal) < 0)
+            {
+                SetDouyinStatus("头像入口没打开，直接打开个人主页…");
+                try { douyinWeb.CoreWebView2.Navigate("https://www.douyin.com/user/self"); } catch { }
+                await Task.Delay(3500);
+                here = await DouyinEvalAsync("location.href");
+            }
+            return here.IndexOf("/user/", StringComparison.Ordinal) >= 0;
+        }
+
+        // 打开「关注」或「粉丝」列表，边滚动边收集；抖音列表是懒加载，必须多滚几次。
+        private async Task<List<DouyinUser>> DouyinReadProfileListAsync(bool followers)
+        {
+            string label = followers ? "粉丝" : "关注";
+            SetDouyinStatus("正在打开「" + label + "」列表…");
+            string clicked = "0";
+            if (followers)
+            {
+                // 关注弹窗里没有粉丝列表，只有「粉丝指数」；先关掉弹窗，点个人主页的粉丝数。
+                await DouyinEvalAsync(DouyinEscapeJs);
+                await Task.Delay(600);
+            }
+            clicked = await DouyinEvalAsync(DouyinClickStatJs(followers));
+            if (clicked != "1")
+            {
+                SetDouyinStatus("没点到「" + label + "」，回个人主页再试…");
+                try { douyinWeb.CoreWebView2.Navigate("https://www.douyin.com/user/self"); } catch { }
+                await Task.Delay(3000);
+                clicked = await DouyinEvalAsync(DouyinClickStatJs(followers));
+            }
+            if (clicked != "1")
+            {
+                SetDouyinStatus("没找到「" + label + "」列表入口，可先手动打开个人主页。");
+                return new List<DouyinUser>();
+            }
+
+            SetDouyinStatus("「" + label + "」列表已打开，正在读取…");
+            await Task.Delay(1800);
+            List<DouyinUser> all = new List<DouyinUser>();
+            for (int pass = 0; pass < 10; pass++)
+            {
+                List<DouyinUser> batch = await DouyinExtractUsersAsync();
+                for (int i = 0; i < batch.Count; i++) DouyinMergeUser(all, batch[i]);
+                SetDouyinStatus("正在读取「" + label + "」：已找到 " + all.Count + " 个…");
+                Log("douyin " + label + " pass=" + pass + " batch=" + batch.Count + " total=" + all.Count);
+                string scrolled = await DouyinEvalAsync(DouyinScrollListJs);
+                await Task.Delay(900);
+                if (scrolled == "0" && pass >= 2) break;
+                if (batch.Count == 0 && pass >= 3) break;
+            }
+            return all;
+        }
+
+        // 关注列表里若有「互相关注」标签就直接用；没有标签就打开粉丝列表做交集。
+        private async Task<List<string>> DouyinScanMutualAsync()
+        {
+            List<string> names = new List<string>();
+            if (!await DouyinOpenProfileAsync())
+            {
+                SetDouyinStatus("没进到个人主页，可能还没扫码登录；先扫码再识别。");
+                return names;
+            }
+
+            List<DouyinUser> following = await DouyinReadProfileListAsync(false);
+            if (following.Count == 0)
+            {
+                SetDouyinStatus("关注列表没读到，可能页面还没加载完。");
+                return names;
+            }
+
+            List<DouyinUser> labelled = new List<DouyinUser>();
+            for (int i = 0; i < following.Count; i++)
+                if (following[i].Mutual) labelled.Add(following[i]);
+
+            if (labelled.Count > 0)
+            {
+                for (int i = 0; i < labelled.Count; i++)
+                {
+                    string n = DouyinConfig.Clean(labelled[i].Name);
+                    if (DouyinAcceptName(n) && !names.Contains(n)) names.Add(n);
+                }
+                Log("douyin mutual from labels=" + names.Count + " following=" + following.Count);
+                SetDouyinStatus("识别到 " + names.Count + " 个互关，正在打开白名单…");
+                return names;
+            }
+
+            SetDouyinStatus("关注列表 " + following.Count + " 个，正在打开粉丝列表对比互关…");
+            List<DouyinUser> followers = await DouyinReadProfileListAsync(true);
+            if (followers.Count == 0)
+            {
+                SetDouyinStatus("粉丝列表没读到，无法判断互关；可手动添加。");
+                return names;
+            }
+
+            HashSet<string> ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> fnames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < followers.Count; i++)
+            {
+                ids.Add(DouyinUserKey(followers[i]));
+                if (!string.IsNullOrEmpty(followers[i].Name)) fnames.Add(followers[i].Name);
+            }
+            for (int i = 0; i < following.Count; i++)
+            {
+                DouyinUser u = following[i];
+                if (!ids.Contains(DouyinUserKey(u)) && !fnames.Contains(u.Name)) continue;
+                string n = DouyinConfig.Clean(u.Name);
+                if (DouyinAcceptName(n) && !names.Contains(n)) names.Add(n);
+            }
+            Log("douyin mutual from intersect=" + names.Count + " following=" + following.Count + " followers=" + followers.Count);
+            SetDouyinStatus("识别到 " + names.Count + " 个互关，正在打开白名单…");
+            return names;
         }
 
         private async void DouyinManageContacts()
@@ -325,11 +651,10 @@ namespace XiaoxiaoZhuochong
                     OpenDouyin();
                     return;
                 }
-                SetDouyinStatus("正在打开消息页并识别联系人…");
-                DouyinOpenMessages();
-                await Task.Delay(1000);
-                List<string> found = await DouyinScanContactsAsync();
-                Log("douyin contacts found=" + found.Count);
+                SetDouyinStatus("正在从右上角头像进入关注列表…");
+                List<string> found = await DouyinScanMutualAsync();
+                Log("douyin mutual contacts found=" + found.Count);
+                if (found.Count == 0) SetDouyinStatus("没识别到互关用户；可在白名单里手动添加。");
                 DouyinContactsWindow dlg = new DouyinContactsWindow(found, DouyinCfg.Allowed, CuteFont);
                 dlg.Loaded += delegate { Log("douyin contacts dialog loaded"); };
                 dlg.Closed += delegate { Log("douyin contacts dialog closed"); };
@@ -342,12 +667,12 @@ namespace XiaoxiaoZhuochong
                 {
                     DouyinCfg.SetAllowed(dlg.Selected);
                     DouyinCfg.Save();
-                    SetDouyinStatus("已保存白名单：允许 " + DouyinCfg.Allowed.Count + " 个联系人聊天。");
-                    Say("抖音白名单记好了，只和这几个人说话。", 4.5);
+                    SetDouyinStatus("已保存白名单：允许 " + DouyinCfg.Allowed.Count + " 个互关用户聊天。");
+                    Say("抖音白名单记好了，只和这些互关的人说话。", 4.5);
                 }
                 else
                 {
-                    SetDouyinStatus("联系人没有改动。");
+                    SetDouyinStatus("互关名单没有改动。");
                 }
             }
             finally
@@ -382,12 +707,16 @@ namespace XiaoxiaoZhuochong
                 return false;
             }
 
+            SetDouyinStatus("先把消息页打开…");
+            DouyinOpenMessages();
+            await Task.Delay(1200);
+
             string selectJs = @"(function(name){
                 var sel='[data-e2e*=conversation],[data-e2e*=message],[data-e2e*=chat],[class*=conversation],[class*=Conversation],[class*=session],[class*=Session],[class*=contact],[class*=Contact]';
                 var nodes=document.querySelectorAll(sel);
                 for(var i=0;i<nodes.length;i++){
                     var el=nodes[i];
-                    if(!el.offsetParent) continue;
+                    if(!el.getClientRects().length) continue;
                     var t=(el.innerText||'').trim().split(/\n/)[0].trim();
                     if(t===name){ el.click(); return '1'; }
                 }
@@ -407,7 +736,7 @@ namespace XiaoxiaoZhuochong
                 var edit=null, fallback=null;
                 var es=document.querySelectorAll('[contenteditable=true],textarea');
                 for(var i=0;i<es.length;i++){
-                    if(!es[i].offsetParent) continue;
+                    if(!es[i].getClientRects().length) continue;
                     fallback=es[i];
                     var ph=(es[i].getAttribute('placeholder')||es[i].getAttribute('aria-label')||'');
                     if(ph.indexOf('消息')>=0||ph.indexOf('发送')>=0){ edit=es[i]; break; }
@@ -456,7 +785,7 @@ namespace XiaoxiaoZhuochong
         {
             if (DouyinCfg.Allowed.Count == 0)
             {
-                Say("还没选允许聊天的人，先识别一下联系人。", 5.0);
+                Say("还没选允许聊天的人，先识别一下互关。", 5.0);
                 DouyinManageContacts();
                 return;
             }

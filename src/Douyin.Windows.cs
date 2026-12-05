@@ -28,7 +28,7 @@ namespace XiaoxiaoZhuochong
             }
             for (int i = 0; i < allowed.Count; i++) AddName(allowed[i]);
 
-            Title = "抖音 · 允许聊天的人";
+            Title = "抖音 · 允许聊天的互关";
             Width = 430;
             Height = 560;
             MinWidth = 360;
@@ -47,7 +47,7 @@ namespace XiaoxiaoZhuochong
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             TextBlock head = new TextBlock();
-            head.Text = "只勾选你允许对话的人。保存后，聊天/分享只发给这些人。";
+            head.Text = "只勾选你允许对话的互关用户。保存后，聊天/分享只发给这些人。";
             head.FontSize = 13;
             head.TextWrapping = TextWrapping.Wrap;
             head.Foreground = new SolidColorBrush(Color.FromRgb(75, 78, 90));
@@ -69,7 +69,7 @@ namespace XiaoxiaoZhuochong
             addBox = new TextBox();
             addBox.Height = 28;
             addBox.FontSize = 13;
-            addBox.ToolTip = "扫描不到时，手动输入抖音里的联系人昵称";
+            addBox.ToolTip = "识别不到时，手动输入抖音里的互关昵称";
             addRow.Children.Add(addBox);
             Button add = MakeButton("添加", 70);
             add.Margin = new Thickness(8, 0, 0, 0);
@@ -91,7 +91,7 @@ namespace XiaoxiaoZhuochong
             buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             TextBlock tip = new TextBlock();
-            tip.Text = "扫描结果可能受抖音网页版本影响，可手动补。";
+            tip.Text = "互关按关注/粉丝列表自动提取，可手动补。";
             tip.FontSize = 11;
             tip.Foreground = new SolidColorBrush(Color.FromRgb(135, 138, 148));
             tip.VerticalAlignment = VerticalAlignment.Center;
@@ -137,7 +137,7 @@ namespace XiaoxiaoZhuochong
             if (names.Count == 0)
             {
                 TextBlock empty = new TextBlock();
-                empty.Text = "还没有识别到联系人。先在抖音窗口点「消息」，再回来识别；也可以在下面手动添加。";
+                empty.Text = "还没有识别到互关。先在抖音窗口点右上角头像进「关注」，再回来识别；也可以在下面手动添加。";
                 empty.TextWrapping = TextWrapping.Wrap;
                 empty.FontSize = 12;
                 empty.Foreground = new SolidColorBrush(Color.FromRgb(130, 133, 143));
