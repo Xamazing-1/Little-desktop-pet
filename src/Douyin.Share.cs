@@ -107,29 +107,11 @@ namespace XiaoxiaoZhuochong
             }catch(e){ return btoa(''); }
         })()";
 
-        private string DouyinQuickTarget()
-        {
-            if (douyinShareTarget != null)
-            {
-                string picked = douyinShareTarget.SelectedItem as string;
-                if (!string.IsNullOrEmpty(picked) && DouyinCfg.IsAllowed(picked)) return picked;
-            }
-            if (DouyinCfg.Allowed.Count > 0) return DouyinCfg.Allowed[0];
-            return "";
-        }
-
         private async void DouyinShareCurrent()
         {
             if (DouyinCfg.Allowed.Count == 0)
             {
                 Say("还没选允许聊天的人，先识别一下互关。", 5.0);
-                DouyinManageContacts();
-                return;
-            }
-            string target = DouyinQuickTarget();
-            if (target.Length == 0)
-            {
-                Say("先选一个白名单对象，我才能直接发给他。", 5.0);
                 DouyinManageContacts();
                 return;
             }
@@ -169,12 +151,37 @@ namespace XiaoxiaoZhuochong
                 return;
             }
 
-            string message = DouyinShareLogic.BuildShareMessage(info.Title, info.Url);
-            SetDouyinStatus("正在直接分享给「" + target + "」…");
-            bool ok = await DouyinSendAsync(target, message);
-            if (ok)
+            douyinShareMessage = DouyinShareLogic.BuildShareMessage(info.Title, info.Url);
+            SetDouyinStatus("已读到当前视频，选一个白名单好友，点「分享」。");
+            ShowDouyinSharePanel();
+        }
+
+        private async Task DouyinShareTo(string target)
+        {
+            if (douyinSharing) return;
+            target = DouyinConfig.Clean(target);
+            if (target.Length == 0 || string.IsNullOrEmpty(douyinShareMessage)) return;
+            if (!DouyinCfg.IsAllowed(target))
             {
-                SetDouyinStatus("已直接分享给「" + target + "」。");
+                SetDouyinStatus("「" + target + "」不在白名单，不能直接分享。");
+                return;
+            }
+
+            douyinSharing = true;
+            try
+            {
+                if (douyinSharePopup != null) douyinSharePopup.IsOpen = false;
+                SetDouyinStatus("正在分享给「" + target + "」…");
+                bool ok = await DouyinSendAsync(target, douyinShareMessage);
+                if (ok)
+                {
+                    SetDouyinStatus("已分享给「" + target + "」。");
+                    douyinShareMessage = "";
+                }
+            }
+            finally
+            {
+                douyinSharing = false;
             }
         }
     }
