@@ -35,8 +35,37 @@ rem 用通配符收全部 .cs：以前这里手写文件列表，加了 Pet.Guar
 if errorlevel 1 (
   echo.
   echo 编译失败。
-) else (
-  echo.
-  echo 编译完成：%ROOT%\小小桌宠.exe
+  pause
+  exit /b 1
 )
+
+rem 视频理解辅助进程：只用 Windows 自带 Media Foundation / OCR / 语音识别，
+rem 所以单独编成 runtime\video\videohelper.exe，不把 WinRT 引用带进主程序。
+set "WINMD=%WINDIR%\System32\WinMetadata"
+set "RTREF=C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\Facades\System.Runtime.dll"
+if not exist "%ROOT%\runtime\video" mkdir "%ROOT%\runtime\video"
+"%CSC%" /nologo /noconfig /target:exe /platform:x64 /optimize+ /codepage:65001 ^
+ /out:"%ROOT%\runtime\video\videohelper.exe" ^
+ /r:"%RTREF%" ^
+ /r:"%WINMD%\Windows.Foundation.winmd" ^
+ /r:"%WINMD%\Windows.Globalization.winmd" ^
+ /r:"%WINMD%\Windows.Media.winmd" ^
+ /r:"%WINMD%\Windows.Graphics.winmd" ^
+ /r:"%WINMD%\Windows.Storage.winmd" ^
+ /r:"%GAC%\System\v4.0_4.0.0.0__b77a5c561934e089\System.dll" ^
+ /r:"%GAC%\System.Core\v4.0_4.0.0.0__b77a5c561934e089\System.Core.dll" ^
+ /r:"%GAC%\System.Drawing\v4.0_4.0.0.0__b03f5f7f11d50a3a\System.Drawing.dll" ^
+ /r:"%GAC%\System.Speech\v4.0_4.0.0.0__31bf3856ad364e35\System.Speech.dll" ^
+ "%ROOT%\src\video\VideoProbe.cs"
+
+if errorlevel 1 (
+  echo.
+  echo 视频辅助进程编译失败。
+  pause
+  exit /b 1
+)
+
+echo.
+echo 编译完成：%ROOT%\小小桌宠.exe
+echo 视频辅助：%ROOT%\runtime\video\videohelper.exe
 pause

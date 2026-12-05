@@ -33,6 +33,11 @@ Copy-Item "$Root\小小桌宠.exe" $Stage
 Copy-Item "$Root\Microsoft.Web.WebView2.Core.dll" $Stage
 Copy-Item "$Root\Microsoft.Web.WebView2.Wpf.dll" $Stage
 Copy-Item "$Root\WebView2Loader.dll" $Stage
+# 视频理解辅助进程（Windows 自带 Media Foundation / OCR；语音用随包的 whisper.cpp）
+New-Item -ItemType Directory -Path "$Stage\runtime\video" -Force | Out-Null
+Copy-Item "$Root\runtime\video\videohelper.exe" "$Stage\runtime\video\videohelper.exe"
+New-Item -ItemType Directory -Path "$Stage\runtime\whisper" -Force | Out-Null
+Copy-Item "$Root\runtime\whisper\*" "$Stage\runtime\whisper\" -Recurse -Force
 Copy-Item "$Root\使用说明.txt" $Stage
 New-Item -ItemType Directory -Path "$Stage\assets\fx" -Force | Out-Null
 Copy-Item "$Ico" "$Stage\assets\tray.ico"
