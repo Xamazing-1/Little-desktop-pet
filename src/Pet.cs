@@ -460,7 +460,7 @@ private double hungerBase = 22.0;
             ClampToScreen();
             if (AffTier() == 0) GoCorner(false);      // 抗拒期只在右下角蹲着
             BuildTray();
-            if (DouyinCfg.AutoReply) StartDouyinMonitor();
+            DouyinStartupAsync();
             if (AffTier() == 0)
                 Say("……哼。", 4.0);
             else

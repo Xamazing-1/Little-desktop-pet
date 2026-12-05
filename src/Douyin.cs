@@ -38,14 +38,22 @@ namespace XiaoxiaoZhuochong
 
         // ------------------------------------------------------------ 窗口
 
-        private void OpenDouyin()
+        private void OpenDouyin(bool minimize = false)
         {
             if (douyinWin != null)
             {
                 try
                 {
-                    if (douyinWin.WindowState == WindowState.Minimized) douyinWin.WindowState = WindowState.Normal;
-                    douyinWin.Activate();
+                    if (minimize)
+                    {
+                        // 启动时只保证窗口存在，不抢焦点；用户点菜单时再恢复。
+                        douyinWin.WindowState = WindowState.Minimized;
+                    }
+                    else
+                    {
+                        if (douyinWin.WindowState == WindowState.Minimized) douyinWin.WindowState = WindowState.Normal;
+                        douyinWin.Activate();
+                    }
                 }
                 catch { }
                 return;
@@ -120,6 +128,10 @@ namespace XiaoxiaoZhuochong
             };
             douyinWin = w;
             w.Show();
+            if (minimize)
+            {
+                try { w.WindowState = WindowState.Minimized; } catch { }
+            }
             Log("douyin show state=" + w.WindowState + " visible=" + w.IsVisible + " size=" + w.ActualWidth + "x" + w.ActualHeight);
             InitDouyinWeb();
         }
@@ -713,7 +725,7 @@ namespace XiaoxiaoZhuochong
             }
         }
 
-        private async Task<bool> DouyinSendAsync(string contact, string text)
+        private async Task<bool> DouyinSendAsync(string contact, string text, bool fallbackClipboard = true)
         {
             contact = DouyinConfig.Clean(contact);
             if (contact.Length == 0 || string.IsNullOrEmpty(text))
@@ -723,13 +735,13 @@ namespace XiaoxiaoZhuochong
             }
             if (!DouyinCfg.IsAllowed(contact))
             {
-                try { Clipboard.SetText(text); } catch { }
+                if (fallbackClipboard) { try { Clipboard.SetText(text); } catch { } }
                 SetDouyinStatus("「" + contact + "」不在白名单，已把内容复制到剪贴板。");
                 return false;
             }
             if (!DouyinCfg.AutoSend)
             {
-                try { Clipboard.SetText(text); } catch { }
+                if (fallbackClipboard) { try { Clipboard.SetText(text); } catch { } }
                 SetDouyinStatus("白名单自动发送已关闭，内容已复制到剪贴板。");
                 return false;
             }
@@ -741,6 +753,15 @@ namespace XiaoxiaoZhuochong
 
             SetDouyinStatus("先把消息页打开…");
             await OpenDouyinMessagesAsync(false);
+            // 页面导航完成不等于会话列表已经渲染好；启动时第一次发尤其容易抢跑。
+            string readyCount = "";
+            for (int i = 0; i < 20; i++)
+            {
+                readyCount = await DouyinEvalAsync("document.querySelectorAll('[data-e2e=\"conversation-item\"]').length");
+                if (readyCount != "" && readyCount != "0") break;
+                await Task.Delay(400);
+            }
+            Log("douyin send ready contact=" + contact + " items=" + readyCount);
 
             string selectJs = @"(function(name){
                 try{
@@ -768,7 +789,7 @@ namespace XiaoxiaoZhuochong
             string picked = await DouyinEvalAsync(selectJs);
             if (picked != "1")
             {
-                try { Clipboard.SetText(text); } catch { }
+                if (fallbackClipboard) { try { Clipboard.SetText(text); } catch { } }
                 SetDouyinStatus("没在当前联系人列表找到「" + contact + "」，已复制内容。");
                 return false;
             }
@@ -830,7 +851,7 @@ namespace XiaoxiaoZhuochong
                     return true;
                 }
             }
-            try { Clipboard.SetText(text); } catch { }
+            try { if (fallbackClipboard) Clipboard.SetText(text); } catch { }
             SetDouyinStatus("没找到输入框/发送按钮，已复制内容，请在抖音里粘贴发送。");
             return false;
         }
