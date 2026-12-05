@@ -71,6 +71,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestDouyinConfig();
             TestDouyinChatLog();
             TestDouyinShare();
+            TestVideoLogic();
 
             Console.WriteLine();
             Console.WriteLine("通过 " + passed + " 项，失败 " + failed.Count + " 项");
@@ -776,6 +777,76 @@ namespace XiaoxiaoZhuochong.Tests
                     "【抖音视频】今晚的月亮\nhttps://www.douyin.com/video/789"), null);
             True("分享校验不误判别的消息",
                 !DouyinShareLogic.MessageMatches("晚安", "【抖音视频】今晚的月亮\nhttps://www.douyin.com/video/789"), null);
+        }
+
+        private static void TestVideoLogic()
+        {
+            True("视频预览识别 [视频]", VideoLogic.LooksLikeVideoPreview("哈哈哈 [视频]"), null);
+            True("视频预览不误判图片", !VideoLogic.LooksLikeVideoPreview("哈哈哈 [图片]"), null);
+            True("视频预览识别链接", VideoLogic.LooksLikeVideoPreview("看这个 https://www.douyin.com/video/123"), null);
+            True("视频预览识别分享文案", VideoLogic.LooksLikeVideoPreview("分享了一个视频"), null);
+            Eq("视频 ID 从页面链接取", "7534679152504376595",
+                VideoLogic.SafeVideoId("https://www.douyin.com/video/7534679152504376595?x=1"));
+            Eq("视频 ID 从 modal_id 取", "456",
+                VideoLogic.SafeVideoId("https://www.douyin.com/jingxuan?modal_id=456"));
+            True("视频 ID 短链不为空", VideoLogic.SafeVideoId("https://v.douyin.com/AbC_12/").Length > 0, null);
+
+            string path = Path.Combine(Path.GetTempPath(), "xiaoxiao_video_probe_" + Guid.NewGuid().ToString("N") + ".txt");
+            try
+            {
+                File.WriteAllLines(path, new string[]
+                {
+                    "OK",
+                    "DURATION\t12.5",
+                    "OCR\t1.2\t" + B64("今天天气真好"),
+                    "LOOK\t1.2\t" + B64("画面偏亮"),
+                    "OCR\t6.0\t" + B64("一起去公园"),
+                    "ASR\t" + B64("我们一起去公园散步吧")
+                }, new System.Text.UTF8Encoding(false));
+                VideoProbeData d = VideoLogic.ParseProbeFile(path);
+                Eq("视频时长解析", 12.5, d.Duration);
+                Eq("视频 ASR 解析", "我们一起去公园散步吧", d.Asr);
+                Eq("视频关键帧数量", 2, d.Frames.Count);
+                Eq("视频 OCR 解析", "今天天气真好", d.Frames[0].Ocr);
+                string ctx = VideoLogic.BuildContext(d, "今晚的月亮", "小明", "https://www.douyin.com/video/123", 500);
+                True("视频小传带标题", ctx.IndexOf("今晚的月亮", StringComparison.Ordinal) >= 0, ctx);
+                True("视频小传带语音", ctx.IndexOf("语音里说", StringComparison.Ordinal) >= 0, ctx);
+                True("视频小传带画面文字", ctx.IndexOf("今天天气真好", StringComparison.Ordinal) >= 0, ctx);
+                True("视频小传有长度上限", ctx.Length <= 500, ctx.Length.ToString());
+                Eq("OCR 汉字间空格压掉", "今天天气真好",
+                    VideoLogic.CleanPromptText("今 天 天 气 真 好", 100));
+
+                string vdir = Path.Combine(Path.GetTempPath(), "xiaoxiao_video_clean_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(vdir);
+                try
+                {
+                    File.WriteAllText(Path.Combine(vdir, "123.mp4"), "x");
+                    File.WriteAllText(Path.Combine(vdir, "123.probe.txt"), "x");
+                    Directory.CreateDirectory(Path.Combine(vdir, "123.frames"));
+                    File.WriteAllText(Path.Combine(vdir, "123.frames", "a.jpg"), "x");
+                    File.WriteAllText(Path.Combine(vdir, "123.md"), "- 本地：C:\\tmp\\123.mp4\r\n- 标题：测试", new System.Text.UTF8Encoding(false));
+                    VideoLogic.DeleteVideoCache(vdir, "123");
+                    True("看完删除 mp4", !File.Exists(Path.Combine(vdir, "123.mp4")), null);
+                    True("看完删除抽帧目录", !Directory.Exists(Path.Combine(vdir, "123.frames")), null);
+                    True("看完删除探针文本", !File.Exists(Path.Combine(vdir, "123.probe.txt")), null);
+                    True("小记保留并标记已删除",
+                        File.ReadAllText(Path.Combine(vdir, "123.md"), System.Text.Encoding.UTF8).IndexOf("已删除", StringComparison.Ordinal) >= 0,
+                        null);
+                }
+                finally
+                {
+                    try { if (Directory.Exists(vdir)) Directory.Delete(vdir, true); } catch { }
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(path)) File.Delete(path); } catch { }
+            }
+        }
+
+        private static string B64(string s)
+        {
+            return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s ?? ""));
         }
 
     }
