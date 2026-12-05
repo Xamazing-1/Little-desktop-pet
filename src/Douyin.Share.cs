@@ -107,11 +107,29 @@ namespace XiaoxiaoZhuochong
             }catch(e){ return btoa(''); }
         })()";
 
+        private string DouyinQuickTarget()
+        {
+            if (douyinShareTarget != null)
+            {
+                string picked = douyinShareTarget.SelectedItem as string;
+                if (!string.IsNullOrEmpty(picked) && DouyinCfg.IsAllowed(picked)) return picked;
+            }
+            if (DouyinCfg.Allowed.Count > 0) return DouyinCfg.Allowed[0];
+            return "";
+        }
+
         private async void DouyinShareCurrent()
         {
             if (DouyinCfg.Allowed.Count == 0)
             {
                 Say("还没选允许聊天的人，先识别一下互关。", 5.0);
+                DouyinManageContacts();
+                return;
+            }
+            string target = DouyinQuickTarget();
+            if (target.Length == 0)
+            {
+                Say("先选一个白名单对象，我才能直接发给他。", 5.0);
                 DouyinManageContacts();
                 return;
             }
@@ -152,11 +170,12 @@ namespace XiaoxiaoZhuochong
             }
 
             string message = DouyinShareLogic.BuildShareMessage(info.Title, info.Url);
-            SetDouyinStatus("已读到当前视频，选联系人发送。");
-            string hint = "已抓到当前视频";
-            if (info.Title.Length > 0) hint += "「" + info.Title + "」";
-            hint += "；可以加一句推荐语，再选联系人：";
-            DouyinCompose("分享当前抖音视频", hint, message, true);
+            SetDouyinStatus("正在直接分享给「" + target + "」…");
+            bool ok = await DouyinSendAsync(target, message);
+            if (ok)
+            {
+                SetDouyinStatus("已直接分享给「" + target + "」。");
+            }
         }
     }
 }

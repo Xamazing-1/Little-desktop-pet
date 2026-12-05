@@ -477,7 +477,7 @@ namespace XiaoxiaoZhuochong
             douyin.DropDownItems.Add(Mi("打开抖音（扫码登录）…", delegate { OpenDouyin(); }));
             douyin.DropDownItems.Add(Mi("打开消息页", delegate { DouyinOpenMessages(); }));
             douyin.DropDownItems.Add(Mi("识别互关 / 允许聊天的人…", delegate { DouyinManageContacts(); }));
-            douyin.DropDownItems.Add(Mi("分享当前抖音视频…", delegate { DouyinShareCurrent(); }));
+            douyin.DropDownItems.Add(Mi("直接分享当前视频给白名单", delegate { DouyinShareCurrent(); }));
             douyin.DropDownItems.Add(Mi("粘贴链接分享…", delegate { DouyinShare(); }));
             douyin.DropDownItems.Add(Mi("用抖音聊天…", delegate { DouyinChat(); }));
             douyin.DropDownItems.Add(Sep());
