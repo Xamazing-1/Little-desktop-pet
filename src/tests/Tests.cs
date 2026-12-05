@@ -69,6 +69,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestPersona();
             TestMemoryTiers();
             TestDouyinConfig();
+            TestDouyinChatLog();
 
             Console.WriteLine();
             Console.WriteLine("通过 " + passed + " 项，失败 " + failed.Count + " 项");
@@ -678,6 +679,53 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("抖音清理换行和竖线", "阿蓝 阿枫", clean);
             Eq("抖音清理空值", "", DouyinConfig.Clean(null));
             Eq("抖音清理超长", 40, DouyinConfig.Clean(new string('猫', 50)).Length);
+        }
+
+        // ---------------------------------------------------------------- 抖音私信记忆格式
+        private static void TestDouyinChatLog()
+        {
+            DateTime t = new DateTime(2026, 12, 5, 18, 20, 30);
+            string line = DouyinChatLog.FormatLine(t, "测试好友", false, "在吗\t你好");
+            DouyinChatLine parsed = DouyinChatLog.ParseLine(line);
+            True("抖音记录能解析", parsed != null, line);
+            if (parsed == null) return;
+            Eq("抖音记录时间", t.ToString("yyyy-MM-dd HH:mm:ss"), parsed.Time.ToString("yyyy-MM-dd HH:mm:ss"));
+            Eq("抖音记录联系人", "测试好友", parsed.Contact);
+            Eq("抖音记录方向", false, parsed.FromMe);
+            Eq("抖音记录清理制表符", "在吗 你好", parsed.Text);
+            True("抖音记录头部不解析", DouyinChatLog.ParseLine(DouyinChatLog.Header) == null, null);
+            True("抖音记录坏行不解析", DouyinChatLog.ParseLine("只有一列") == null, null);
+            True("抖音记录空联系人", DouyinChatLog.ParseLine("2026-12-05 18:20:30\t\tin\thi") == null, null);
+            Eq("抖音记录出方向", true, DouyinChatLog.ParseLine(
+                DouyinChatLog.FormatLine(t, "阿蓝", true, "在呀")).FromMe);
+            Eq("抖音记录清理换行", "a b c", DouyinChatLog.Sanitize("a\r\nb\tc", 30));
+            Eq("抖音记录截断", 3, DouyinChatLog.Sanitize("猫猫猫猫", 3).Length);
+
+            string f1 = DouyinChatLog.SafeContactFile("C:\\tmp", "测试好友");
+            string f2 = DouyinChatLog.SafeContactFile("C:\\tmp", "测试好友");
+            string f3 = DouyinChatLog.SafeContactFile("C:\\tmp", "阿蓝");
+            Eq("抖音联系人文件名稳定", f1, f2);
+            True("抖音联系人文件名不同", f1 != f3, f1 + " vs " + f3);
+            True("抖音联系人文件名是 md", f1.EndsWith(".md"), f1);
+            True("抖音联系人空值不炸", DouyinChatLog.SafeContactFile("C:\\tmp", null).EndsWith(".md"), null);
+
+            DouyinChatLine a = new DouyinChatLine();
+            a.FromMe = false; a.Text = "你好";
+            DouyinChatLine b = new DouyinChatLine();
+            b.FromMe = true; b.Text = "在呀";
+            DouyinChatLine c = new DouyinChatLine();
+            c.FromMe = false; c.Text = "晚上复习";
+            DouyinChatLine d = new DouyinChatLine();
+            d.FromMe = false; d.Text = "刚看到";
+            List<DouyinChatLine> oldPage = new List<DouyinChatLine>();
+            oldPage.Add(a); oldPage.Add(b); oldPage.Add(c);
+            List<DouyinChatLine> samePage = new List<DouyinChatLine>();
+            samePage.Add(a); samePage.Add(b); samePage.Add(c);
+            List<DouyinChatLine> newPage = new List<DouyinChatLine>();
+            newPage.Add(a); newPage.Add(b); newPage.Add(c); newPage.Add(d);
+            Eq("抖音记录重叠全同", 3, DouyinChatLog.OverlapPrefix(samePage, oldPage));
+            Eq("抖音记录重叠加新消息", 3, DouyinChatLog.OverlapPrefix(newPage, oldPage));
+            Eq("抖音记录无重叠", 0, DouyinChatLog.OverlapPrefix(new List<DouyinChatLine>() { d }, oldPage));
         }
 
     }
