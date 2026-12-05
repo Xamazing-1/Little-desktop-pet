@@ -413,7 +413,7 @@ namespace XiaoxiaoZhuochong
             await Task.Delay(1300);
             List<DouyinTextMessage> after = ParseDouyinMessages(await DouyinMonitorEvalB64Async(DouyinMonitorMessagesJs));
             bool ok = after.Count > 0 && after[0].FromMe
-                      && string.Equals(after[0].Text, text, StringComparison.Ordinal);
+                      && DouyinShareLogic.MessageMatches(after[0].Text, text);
             if (!ok)
             {
                 await DouyinMonitorEvalAsync(@"(function(){

@@ -70,6 +70,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestMemoryTiers();
             TestDouyinConfig();
             TestDouyinChatLog();
+            TestDouyinShare();
 
             Console.WriteLine();
             Console.WriteLine("通过 " + passed + " 项，失败 " + failed.Count + " 项");
@@ -726,6 +727,55 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("抖音记录重叠全同", 3, DouyinChatLog.OverlapPrefix(samePage, oldPage));
             Eq("抖音记录重叠加新消息", 3, DouyinChatLog.OverlapPrefix(newPage, oldPage));
             Eq("抖音记录无重叠", 0, DouyinChatLog.OverlapPrefix(new List<DouyinChatLine>() { d }, oldPage));
+        }
+
+        private static void TestDouyinShare()
+        {
+            Eq("分享链接从文字中提取",
+                "https://www.douyin.com/video/123?foo=1",
+                DouyinShareLogic.ExtractDouyinUrl("这个好看 https://www.douyin.com/video/123?foo=1 真的"));
+            Eq("分享链接去掉查询参数",
+                "https://www.douyin.com/video/123",
+                DouyinShareLogic.NormalizeUrl("https://www.douyin.com/video/123?previous_page=app&x=1#top"));
+            Eq("分享 modal_id 转视频页",
+                "https://www.douyin.com/video/456",
+                DouyinShareLogic.NormalizeUrl("https://www.douyin.com/?modal_id=456&recommend=1"));
+            Eq("分享短链保留短链",
+                "https://v.douyin.com/AbC-12/",
+                DouyinShareLogic.NormalizeUrl("https://v.douyin.com/AbC-12/?share_token=x"));
+            True("分享拒绝非抖音链接",
+                !DouyinShareLogic.IsDouyinUrl("https://example.com/video/123"), null);
+            True("分享拒绝伪装域名",
+                !DouyinShareLogic.IsDouyinUrl("https://douyin.com.evil.com/video/123"), null);
+            Eq("分享标题去抖音后缀", "今天吃的", DouyinShareLogic.CleanTitle("今天吃的 - 抖音"));
+            Eq("分享消息带标题", "【抖音视频】今天吃的\nhttps://www.douyin.com/video/123",
+                DouyinShareLogic.BuildShareMessage("今天吃的 - 抖音", "https://www.douyin.com/video/123?x=1"));
+
+            Eq("分享粘贴文本去废话",
+                "https://v.douyin.com/AbC/",
+                DouyinShareLogic.NormalizeShareMessage(
+                    "3.28 复制打开抖音，看看【今天吃的】 https://v.douyin.com/AbC/ 复制此链接，打开Dou音搜索"));
+            Eq("分享粘贴文本保留自己的话",
+                "这个好看\nhttps://www.douyin.com/video/123",
+                DouyinShareLogic.NormalizeShareMessage(
+                    "这个好看 https://www.douyin.com/video/123?foo=1"));
+            Eq("分享空说明不拼标题", "https://www.douyin.com/video/123",
+                DouyinShareLogic.BuildShareMessage("", "https://www.douyin.com/video/123"));
+
+            DouyinShareInfo info = DouyinShareLogic.ParseCapture(
+                "https://www.douyin.com/video/789?x=1\n今晚的月亮 - 抖音");
+            Eq("分享页面解析链接", "https://www.douyin.com/video/789", info.Url);
+            Eq("分享页面解析标题", "今晚的月亮", info.Title);
+            True("分享页面空内容不炸", DouyinShareLogic.ParseCapture(null).Url == "", null);
+
+            True("分享校验容忍换行压缩",
+                DouyinShareLogic.MessageMatches("【抖音视频】今晚的月亮 https://www.douyin.com/video/789",
+                    "【抖音视频】今晚的月亮\nhttps://www.douyin.com/video/789"), null);
+            True("分享校验容忍链接卡片只显示标题",
+                DouyinShareLogic.MessageMatches("【抖音视频】今晚的月亮",
+                    "【抖音视频】今晚的月亮\nhttps://www.douyin.com/video/789"), null);
+            True("分享校验不误判别的消息",
+                !DouyinShareLogic.MessageMatches("晚安", "【抖音视频】今晚的月亮\nhttps://www.douyin.com/video/789"), null);
         }
 
     }
