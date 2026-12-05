@@ -146,7 +146,7 @@ namespace XiaoxiaoZhuochong
 
             if (info.Url.Length == 0)
             {
-                SetDouyinStatus("没读到当前视频；先点开一个视频，或点「分享链接」手动粘贴。");
+                SetDouyinStatus("没读到当前视频；先点开一个视频再分享。");
                 Say("这个页面里没找到正在播放的视频，你先点开一条，或者把链接粘给我。", 5.5);
                 return;
             }
