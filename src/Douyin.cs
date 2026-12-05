@@ -22,6 +22,8 @@ namespace XiaoxiaoZhuochong
         private CoreWebView2Environment douyinEnv;
         private Task<CoreWebView2Environment> douyinEnvTask;
         private TextBlock douyinStatus;
+        private ComboBox douyinShareTarget;
+        private Button douyinShareQuickButton;
         private bool douyinInit;
         private bool douyinContactsOpening;
         private DouyinConfig douyinCfg;
@@ -89,13 +91,60 @@ namespace XiaoxiaoZhuochong
             tools.Children.Add(DouyinButton("消息", delegate { DouyinOpenMessages(); }));
             tools.Children.Add(DouyinButton("识别互关", delegate { DouyinManageContacts(); }));
             tools.Children.Add(DouyinButton("白名单", delegate { DouyinManageContacts(); }));
-            tools.Children.Add(DouyinButton("分享当前", delegate { DouyinShareCurrent(); }));
             tools.Children.Add(DouyinButton("分享链接", delegate { DouyinShare(); }));
             tools.Children.Add(DouyinButton("聊天", delegate { DouyinChat(); }));
             Grid.SetColumn(tools, 1);
             barGrid.Children.Add(tools);
             bar.Child = barGrid;
             dock.Children.Add(bar);
+
+            // 右下角：选一个白名单对象，点一下就分享当前视频，不再每次都弹发送框。
+            Border quickBar = new Border();
+            quickBar.Height = 48;
+            quickBar.Background = new SolidColorBrush(Color.FromRgb(28, 32, 42));
+            quickBar.Padding = new Thickness(10, 6, 10, 6);
+            DockPanel.SetDock(quickBar, Dock.Bottom);
+
+            Grid quickGrid = new Grid();
+            quickGrid.ColumnDefinitions.Add(new ColumnDefinition());
+            quickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            quickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            TextBlock quickTip = new TextBlock();
+            quickTip.Text = "直接分享到白名单：";
+            quickTip.FontFamily = CuteFont;
+            quickTip.FontSize = 12;
+            quickTip.Foreground = new SolidColorBrush(Color.FromRgb(190, 196, 212));
+            quickTip.VerticalAlignment = VerticalAlignment.Center;
+            quickGrid.Children.Add(quickTip);
+
+            douyinShareTarget = new ComboBox();
+            douyinShareTarget.FontFamily = CuteFont;
+            douyinShareTarget.FontSize = 12;
+            douyinShareTarget.Height = 28;
+            douyinShareTarget.Width = 220;
+            douyinShareTarget.Margin = new Thickness(8, 0, 8, 0);
+            douyinShareTarget.VerticalAlignment = VerticalAlignment.Center;
+            douyinShareTarget.SelectionChanged += delegate { DouyinUpdateShareButton(); };
+            Grid.SetColumn(douyinShareTarget, 1);
+            quickGrid.Children.Add(douyinShareTarget);
+
+            douyinShareQuickButton = new Button();
+            douyinShareQuickButton.Content = "分享当前视频";
+            douyinShareQuickButton.FontFamily = CuteFont;
+            douyinShareQuickButton.FontSize = 12;
+            douyinShareQuickButton.Height = 30;
+            douyinShareQuickButton.Padding = new Thickness(14, 3, 14, 3);
+            douyinShareQuickButton.Background = new SolidColorBrush(Color.FromRgb(232, 112, 142));
+            douyinShareQuickButton.Foreground = Brushes.White;
+            douyinShareQuickButton.BorderThickness = new Thickness(0);
+            douyinShareQuickButton.Click += delegate { DouyinShareCurrent(); };
+            Grid.SetColumn(douyinShareQuickButton, 2);
+            quickGrid.Children.Add(douyinShareQuickButton);
+
+            quickBar.Child = quickGrid;
+            dock.Children.Add(quickBar);
+            RefreshDouyinShareTargets();
 
             douyinWeb = new WebView2();
             douyinWeb.Margin = new Thickness(0);
@@ -108,6 +157,8 @@ namespace XiaoxiaoZhuochong
                 try { if (douyinWeb != null) douyinWeb.Dispose(); } catch { }
                 douyinWeb = null;
                 douyinStatus = null;
+                douyinShareTarget = null;
+                douyinShareQuickButton = null;
                 douyinWin = null;
                 douyinInit = false;
             };
@@ -147,6 +198,50 @@ namespace XiaoxiaoZhuochong
                 if (douyinStatus != null) douyinStatus.Text = text;
             }
             catch { }
+        }
+
+        private void RefreshDouyinShareTargets()
+        {
+            if (douyinShareTarget == null || douyinShareQuickButton == null) return;
+            string keep = douyinShareTarget.SelectedItem as string;
+            douyinShareTarget.Items.Clear();
+            List<string> names = DouyinCfg.Allowed;
+            for (int i = 0; i < names.Count; i++) douyinShareTarget.Items.Add(names[i]);
+            if (douyinShareTarget.Items.Count == 0)
+            {
+                douyinShareTarget.SelectedIndex = -1;
+            }
+            else
+            {
+                int index = 0;
+                if (!string.IsNullOrEmpty(keep))
+                {
+                    for (int i = 0; i < douyinShareTarget.Items.Count; i++)
+                    {
+                        if (string.Equals((string)douyinShareTarget.Items[i], keep, StringComparison.OrdinalIgnoreCase))
+                        {
+                            index = i;
+                            break;
+                        }
+                    }
+                }
+                douyinShareTarget.SelectedIndex = index;
+            }
+            DouyinUpdateShareButton();
+        }
+
+        private void DouyinUpdateShareButton()
+        {
+            if (douyinShareQuickButton == null) return;
+            string target = douyinShareTarget == null ? "" : (douyinShareTarget.SelectedItem as string);
+            if (string.IsNullOrEmpty(target))
+            {
+                douyinShareQuickButton.Content = "先选白名单";
+            }
+            else
+            {
+                douyinShareQuickButton.Content = "分享给 " + target;
+            }
         }
 
         private async Task<CoreWebView2Environment> EnsureDouyinEnvAsync()
@@ -277,7 +372,7 @@ namespace XiaoxiaoZhuochong
 
         // ------------------------------------------------------------ 操作
 
-        private async void DouyinOpenMessages()
+        private async void DouyinOpenMessages(bool announce = true)
         {
             if (douyinWeb == null || douyinWeb.CoreWebView2 == null)
             {
@@ -290,7 +385,7 @@ namespace XiaoxiaoZhuochong
                 // 网页版消息页只能用 /chat?isPopup=1；/message 会 404。
                 douyinWeb.CoreWebView2.Navigate("https://www.douyin.com/chat?isPopup=1");
                 await Task.Delay(2500);
-                SetDouyinStatus("消息页已打开。");
+                if (announce) SetDouyinStatus("消息页已打开。");
             }
             catch (Exception ex)
             {
@@ -688,6 +783,7 @@ namespace XiaoxiaoZhuochong
                     DouyinCfg.SetAllowed(dlg.Selected);
                     DouyinCfg.Save();
                     douyinMonitorPrimed = false;
+                    RefreshDouyinShareTargets();
                     if (DouyinCfg.Allowed.Count == 0) StopDouyinMonitor();
                     else if (DouyinCfg.AutoReply)
                     {
@@ -736,8 +832,8 @@ namespace XiaoxiaoZhuochong
             }
 
             SetDouyinStatus("先把消息页打开…");
-            DouyinOpenMessages();
-            await Task.Delay(1200);
+            DouyinOpenMessages(false);
+            await Task.Delay(2600);
 
             string selectJs = @"(function(name){
                 try{
