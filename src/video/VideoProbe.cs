@@ -32,23 +32,27 @@ internal static class VideoProbe
 
     private static int Main(string[] args)
     {
-        string input = "", output = "", frames = "";
+        string input = "", output = "", frames = "", framesIn = "", audio = "";
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--in" && i + 1 < args.Length) input = args[++i];
             else if (args[i] == "--out" && i + 1 < args.Length) output = args[++i];
             else if (args[i] == "--frames" && i + 1 < args.Length) frames = args[++i];
+            else if (args[i] == "--frames-in" && i + 1 < args.Length) framesIn = args[++i];
+            else if (args[i] == "--audio" && i + 1 < args.Length) audio = args[++i];
         }
-        if (input.Length == 0 || output.Length == 0 || !File.Exists(input))
+        if (output.Length == 0 || (framesIn.Length == 0 && (input.Length == 0 || !File.Exists(input))))
         {
-            Console.Error.WriteLine("usage: videohelper --in <mp4> --out <txt> --frames <dir>");
+            Console.Error.WriteLine("usage: videohelper --in <video> --out <txt> --frames <dir>");
+            Console.Error.WriteLine("   or: videohelper --frames-in <recorded frames dir> --audio <wav> --out <txt> --frames <dir>");
             return 2;
         }
         try
         {
             if (frames.Length == 0) frames = Path.Combine(Path.GetDirectoryName(output), "frames");
             Directory.CreateDirectory(frames);
-            Run(input, output, frames);
+            if (framesIn.Length > 0) RunFrames(framesIn, audio, output, frames);
+            else Run(input, output, frames);
             return 0;
         }
         catch (Exception ex)
@@ -163,11 +167,129 @@ internal static class VideoProbe
         File.WriteAllLines(output, lines.ToArray(), new UTF8Encoding(false));
     }
 
+    // 录屏模式：主程序已经按时间顺序录好 JPEG 帧和一份 manifest，
+    // 这里不再解码视频，只做画面哈希、关键帧选择、OCR，以及录音转写。
+    private static void RunFrames(string recDir, string audio, string output, string framesDir)
+    {
+        string manifest = Path.Combine(recDir, "manifest.txt");
+        List<string> lines = new List<string>();
+        lines.Add("OK");
+        if (!File.Exists(manifest))
+        {
+            File.WriteAllLines(output, lines.ToArray(), new UTF8Encoding(false));
+            return;
+        }
+
+        double duration = 0;
+        List<Sample> samples = new List<Sample>();
+        string[] raw = File.ReadAllLines(manifest, Encoding.UTF8);
+        for (int i = 0; i < raw.Length; i++)
+        {
+            string line = raw[i] ?? "";
+            if (line.Length == 0) continue;
+            if (line.StartsWith("DURATION\t", StringComparison.Ordinal))
+            {
+                double.TryParse(line.Substring(9), NumberStyles.Float, CultureInfo.InvariantCulture, out duration);
+                continue;
+            }
+            string[] parts = line.Split('\t');
+            if (parts.Length < 2) continue;
+            double t;
+            if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out t)) continue;
+            string path = Path.Combine(recDir, parts[1]);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                using (Bitmap bmp = new Bitmap(path))
+                {
+                    Sample s = new Sample();
+                    s.Time = t;
+                    s.Path = path;
+                    s.Hash = AverageHash(bmp);
+                    s.Brightness = Brightness(bmp);
+                    samples.Add(s);
+                }
+            }
+            catch { }
+        }
+        if (duration <= 0 && samples.Count > 0) duration = samples[samples.Count - 1].Time;
+        lines.Add("DURATION\t" + duration.ToString("0.###", CultureInfo.InvariantCulture));
+
+        // 与视频模式同一套关键帧规则：画面一变就记，长时间不变也每 6 秒补一个。
+        List<Sample> keys = new List<Sample>();
+        double lastKey = -999;
+        ulong lastHash = 0;
+        for (int i = 0; i < samples.Count; i++)
+        {
+            Sample s = samples[i];
+            bool first = keys.Count == 0;
+            int diff = first ? 64 : Hamming(s.Hash, lastHash);
+            bool changed = diff >= 7;
+            bool tooLong = (s.Time - lastKey) >= 6.0;
+            if (first || changed || tooLong)
+            {
+                keys.Add(s);
+                lastKey = s.Time;
+                lastHash = s.Hash;
+                if (keys.Count >= MaxKeyframes) break;
+            }
+        }
+        if (keys.Count == 0 && samples.Count > 0) keys.Add(samples[0]);
+
+        OcrEngine ocr = null;
+        try { ocr = OcrEngine.TryCreateFromLanguage(new Language("zh-Hans-CN")); } catch { }
+        if (ocr == null)
+        {
+            try { ocr = OcrEngine.TryCreateFromUserProfileLanguages(); } catch { }
+        }
+
+        for (int i = 0; i < keys.Count; i++)
+        {
+            Sample s = keys[i];
+            string text = "";
+            try
+            {
+                if (ocr != null) text = OcrFile(ocr, s.Path);
+                lines.Add("FRAME\t" + s.Time.ToString("0.###", CultureInfo.InvariantCulture) + "\t" + s.Path);
+                lines.Add("OCR\t" + s.Time.ToString("0.###", CultureInfo.InvariantCulture) + "\t" + B64(text));
+                lines.Add("LOOK\t" + s.Time.ToString("0.###", CultureInfo.InvariantCulture) + "\t" + B64(LookText(s.Brightness)));
+            }
+            catch (Exception ex)
+            {
+                lines.Add("FRAMEERR\t" + s.Time.ToString("0.###", CultureInfo.InvariantCulture) + "\t" + B64(ex.Message));
+            }
+        }
+
+        string asr = "";
+        try
+        {
+            if (!string.IsNullOrEmpty(audio) && File.Exists(audio))
+                asr = Transcribe(audio, Path.Combine(framesDir, "audio.wav"));
+        }
+        catch { }
+        lines.Add("ASR\t" + B64(asr));
+
+        File.WriteAllLines(output, lines.ToArray(), new UTF8Encoding(false));
+    }
+
+    private static string OcrFile(OcrEngine ocr, string path)
+    {
+        StorageFile frameFile = Wait(StorageFile.GetFileFromPathAsync(path));
+        using (IRandomAccessStreamWithContentType stream = Wait(frameFile.OpenReadAsync()))
+        {
+            BitmapDecoder dec = Wait(BitmapDecoder.CreateAsync(stream));
+            SoftwareBitmap sb = Wait(dec.GetSoftwareBitmapAsync());
+            OcrResult r = Wait(ocr.RecognizeAsync(sb));
+            return CleanText(r.Text, 220);
+        }
+    }
+
     private sealed class Sample
     {
         public double Time;
         public ulong Hash;
         public double Brightness;
+        public string Path;
     }
 
     private static void SaveThumb(MediaComposition comp, double seconds, int w, int h, string path)
