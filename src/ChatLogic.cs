@@ -18,8 +18,8 @@ namespace XiaoxiaoZhuochong
     internal static class ChatLogic
     {
         public const int MaxUserChars = 300;     // 输入框硬上限，防止一句话把上下文撑爆
-        public const int MaxHistoryTurns = 8;    // 只带最近 8 轮，7B 模型上下文小，多了反而乱
-        // 活人感采样：7B 模型温度压到 0.9，避免 1.0 以上开始胡言乱语；
+        public const int MaxHistoryTurns = 8;    // 只带最近 8 轮，上下文小，多了反而乱
+        // 活人感采样：温度压到 0.9，避免 1.0 以上开始胡言乱语；
         // Top-P / Top-K 保留口语词的多样性，频率惩罚压住车轱辘话。
         public const double ChatTemperature = 0.9;
         public const double ChatTopP = 0.9;
@@ -119,6 +119,8 @@ namespace XiaoxiaoZhuochong
         {
             StringBuilder sb = new StringBuilder(512);
             sb.Append("{\"model\":\"").Append(Escape(model)).Append("\",\"stream\":").Append(stream ? "true" : "false").Append(',');
+            // Qwen3.5 默认会先输出思考段；她说话要的是直接回应，不让思考段占掉气泡和时间。
+            sb.Append("\"chat_template_kwargs\":{\"enable_thinking\":false},");
             sb.Append("\"temperature\":").Append(temperature.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
             sb.Append("\"top_p\":").Append(topP.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
             sb.Append("\"top_k\":").Append(topK).Append(',');

@@ -1,6 +1,6 @@
-# 小小桌宠 · XiaoXiao Desktop Pet · v1.3.1
+# 小小桌宠 · XiaoXiao Desktop Pet · v1.3.2
 
-一只常驻 Windows 桌面的 2D 桌面宠物。用系统自带的 .NET Framework 4.8 + csc 编译，**不需要 Visual Studio、不需要 SDK、零第三方依赖、不联网、不读其它进程内存、无广告**。v1.1.0 起可以在她脚下的输入条里打字聊天（v1.1.2 起默认收起，右键唤出），模型完全跑在本机（llama.cpp + DeepSeek-R1-Distill-Qwen-7B），不经过任何云端接口。
+一只常驻 Windows 桌面的 2D 桌面宠物。用系统自带的 .NET Framework 4.8 + csc 编译，**不需要 Visual Studio、不需要 SDK、零第三方依赖、不联网、不读其它进程内存、无广告**。v1.1.0 起可以在她脚下的输入条里打字聊天（v1.1.2 起默认收起，右键唤出），模型完全跑在本机（llama.cpp + Qwen3.5-9B），不经过任何云端接口。
 
 ![待机 / 走路 / 抱小狐狸](docs/preview.png)
 
@@ -35,6 +35,7 @@
 | **v1.2.7** | L0 核心记忆：新增 `data\core.md`，最多 1500 字，每轮对话注入稳定信息；右键「对话与人设」→「编辑核心记忆…」可直接编辑，保存后下一句生效；原有 `memory.txt` 分级记忆继续保留 |
 | **v1.3.0** | L0/L1/L2 记忆分层：`data\core.md` 为 L0，`data\memory\summary.md` 为 L1 缩略版，`data\memory\full\*.md` 为 L2 主题细节；L1 每轮注入，L2 按对方这句话挑主题注入，`memory.txt` 继续管梯度、遗忘和“最近记得什么” |
 | **v1.3.1** | 对话面板打开期间，暂停自动左右走、抱小狐狸和随机说话；如果她正在自动走/抱狐狸，会先回到站立；收起面板后再等 45 秒以上才重新排动作，不会刚关面板就立刻走开或开口 |
+| **v1.3.2** | 本地对话模型换成 Qwen3.5-9B（Q4_K_M，约 5.68 GB），比推理蒸馏的 DeepSeek-R1 更适合人物聊天；请求里关闭 Qwen3.5 默认思考段，避免气泡里先出现思考内容；上下文从 4096 放宽到 8192；模型选择优先 `Qwen3.5-9B-Q4_K_M.gguf` |
 
 ## 特性
 
@@ -58,12 +59,12 @@
 - **L1/L2 记忆分层（v1.3.0）**：`data\memory\summary.md` 是 L1 缩略版，从仍然 active 的记忆里取最稳定的几条，每轮带进提示词；`data\memory\full\identity.md`、`projects.md`、`prefs.md`、`people.md`、`health.md`、`other.md` 是 L2 主题档案，只在对方这句话提到相关话题时带 1~2 个主题的细节。`memory.txt` 仍是唯一真相，负责梯度、遗忘和“最近记得什么”；L1/L2 是派生视图，遗忘的事不会从 L2 被重新翻出来。
 - **对话只围绕你（v1.2.0，v1.2.5 重构人设，v1.2.6 允许短承接）**：提示词把「渴望走出屏幕、却只能以桌宠形式陪在你身边的小女孩」设为永久身份，要求口语短句、可以吐槽反问、偶尔用「害」「啊这」「对吧」「嗯呢」、不懂直说、不自称 AI / 助手、不每次结尾问「还有什么事吗」；同时保留第一人称、只聊你本人、不扩展外部话题的边界。v1.2.6 起允许无信息量承接，偶尔只回「哈哈哈哈」「确实」「绝了」「懂了」或一个语气词，不要求每句都完整。v1.2.4 起出口再加一层禁用词 / 停止词，出现「作为 AI 语言模型」「很高兴为您服务」「需要注意的是」「综上所述」这类内容就从命中处截断。
 - **数据清理（v1.2.0，v1.3.0 含 L1/L2）**：右键「对话与人设」→「清除聊天记录（含记忆）」会删掉历史、分级记忆、L1/L2 档案和核心卡，并重新生成空白核心卡模板；名字/称呼/人设保留。「清理缓存」只删日志和临时文件。
-- **本地模型（v1.1.0）**：第一次说话时拉起 `runtime\llama\llama-server.exe`（b12919 Vulkan 构建，`-ngl 99 -c 4096 --jinja`），通过 `127.0.0.1:18099` 的 OpenAI 兼容接口流式取字；模型 `models\*.gguf`（Q4_K_M 约 4.4 GB）。退出桌宠时一起 kill，不留后台进程。采样按活人感调：`temperature 0.9 / top_p 0.9 / top_k 50 / frequency_penalty 0.3`；日常最多 480 token，长问题或明确要解释时临时放到 768。
+- **本地模型（v1.1.0，v1.3.2 换 Qwen3.5）**：第一次说话时拉起 `runtime\llama\llama-server.exe`（b12919 Vulkan 构建，`-ngl 99 -c 8192 --jinja`），通过 `127.0.0.1:18099` 的 OpenAI 兼容接口流式取字；默认优先 `models\Qwen3.5-9B-Q4_K_M.gguf`（Q4_K_M 约 5.68 GB）。退出桌宠时一起 kill，不留后台进程。Qwen3.5 默认会先想一段，请求里用 `chat_template_kwargs.enable_thinking=false` 关掉，只保留直接回答。采样按活人感调：`temperature 0.9 / top_p 0.9 / top_k 50 / frequency_penalty 0.3`；日常最多 480 token，长问题或明确要解释时临时放到 768。
 
 ## 快速开始
 
-**直接用**：`小小桌宠.exe` 和 `assets` 目录放在一起，双击运行（或运行安装程序 `小小桌宠_安装程序_v1.3.1.exe`）。第一次启动出现在屏幕右下角。
-想用对话功能，再把 `models\DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf` 与 `runtime\llama\` 放到 exe 同级（安装包不含这两个，见 `使用说明.txt` 第八节）。
+**直接用**：`小小桌宠.exe` 和 `assets` 目录放在一起，双击运行（或运行安装程序 `小小桌宠_安装程序_v1.3.2.exe`）。第一次启动出现在屏幕右下角。
+想用对话功能，再把 `models\Qwen3.5-9B-Q4_K_M.gguf` 与 `runtime\llama\` 放到 exe 同级（安装包不含这两个，见 `使用说明.txt` 第八节）。
 
 **自己编译**（Windows 10/11 x64，系统自带 .NET Framework 4.8）：
 
@@ -81,7 +82,7 @@ cmd /c src\build.bat
 
 ```powershell
 pwsh -NoProfile -File src\tests\run_tests.ps1
-# 通过 407 项，失败 0 项 / ALL PASS
+# 通过 408 项，失败 0 项 / ALL PASS
 ```
 
 ## 玩法与状态机
@@ -119,7 +120,7 @@ pwsh -NoProfile -File src\tests\run_tests.ps1
 | `autostart` | 开机自启（写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`） |
 | `[ai] chat_panel` | 启动时是否摆出对话面板（1/0，默认 0，右键唤出） |
 | `[ai] ai_model` | 指定 `models\` 下的 gguf 文件名，空 = 取第一个 |
-| `[ai]` 其它 | llama-server 参数写死在 `AiEngine.cs`（端口 18099、ctx 4096、`-ngl 99`） |
+| `[ai]` 其它 | llama-server 参数写死在 `AiEngine.cs`（端口 18099、ctx 8192、`-ngl 99`） |
 
 ## 目录结构
 

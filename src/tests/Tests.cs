@@ -307,6 +307,7 @@ namespace XiaoxiaoZhuochong.Tests
             ChatTurn[] hist = new ChatTurn[] { new ChatTurn("user", "在吗"), new ChatTurn("assistant", "在呀") };
             string json = ChatLogic.BuildRequestJson("local", "sys", hist, "你好", 320);
             True("请求体带 stream", json.Contains("\"stream\":true"), json);
+            True("请求体关闭 Qwen 思考段", json.Contains("\"chat_template_kwargs\":{\"enable_thinking\":false}"), json);
             True("请求体带 max_tokens", json.Contains("\"max_tokens\":320"), json);
             True("请求体温度 0.9", json.Contains("\"temperature\":0.9"), json);
             True("请求体 top_p 0.9", json.Contains("\"top_p\":0.9"), json);

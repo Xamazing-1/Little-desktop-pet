@@ -1,4 +1,4 @@
-// 小小桌宠 · 对话面板（本地 DeepSeek-R1-Distill-Qwen-7B）
+// 小小桌宠 · 对话面板（本地 Qwen3.5-9B）
 // 面板用的是一张画好的蕾丝对话框（assets\ui\dialog_panel.png），贴在角色下端。
 // v1.1.1：面板收成一条"输入条"——回答改到头顶的语音气泡里，面板里只留一个居中的大号输入框。
 // 模型由 AiEngine 拉起的 llama-server 提供，OpenAI 兼容接口，流式收字、整段上气泡。

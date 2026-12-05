@@ -24,7 +24,7 @@ namespace XiaoxiaoZhuochong
 
         public static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
 
-        /// <summary>settings.ini 里 [ai] ai_model= 指定的文件名；空 = 自动取第一个。</summary>
+        /// <summary>settings.ini 里 [ai] ai_model= 指定的文件名；空 = 优先 Qwen3.5，再取第一个。</summary>
         public static string PreferredModel = "";
 
         public static bool Running
@@ -34,7 +34,7 @@ namespace XiaoxiaoZhuochong
 
         public static string LastError { get { return lastError; } }
 
-        /// <summary>models 目录下的第一个 gguf；没有就返回空串。</summary>
+        /// <summary>优先 Qwen3.5-9B，其次 models 目录下第一个 gguf；没有就返回空串。</summary>
         public static string FindModel()
         {
             try
@@ -45,6 +45,8 @@ namespace XiaoxiaoZhuochong
                     string pick = Path.Combine(ModelDir, PreferredModel);
                     if (File.Exists(pick)) return pick;
                 }
+                string qwen = Path.Combine(ModelDir, "Qwen3.5-9B-Q4_K_M.gguf");
+                if (File.Exists(qwen)) return qwen;
                 string[] files = Directory.GetFiles(ModelDir, "*.gguf");
                 if (files.Length == 0) return "";
                 Array.Sort(files, StringComparer.OrdinalIgnoreCase);
@@ -100,7 +102,7 @@ namespace XiaoxiaoZhuochong
                 psi.FileName = exe;
                 psi.Arguments = "-m \"" + model + "\""
                     + " --host 127.0.0.1 --port " + Port
-                    + " -c 4096 -ngl 99 -t 8 --jinja";
+                    + " -c 8192 -ngl 99 -t 8 --jinja";
                 psi.WorkingDirectory = Path.GetDirectoryName(exe);
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
@@ -109,7 +111,7 @@ namespace XiaoxiaoZhuochong
                 proc = Process.Start(psi);
                 if (proc == null) { err = "模型进程没能启动。"; return false; }
 
-                // 7B 首次加载要读 4.5GB，冷启动 20~60 秒都正常；最多等 150 秒
+                // 9B 首次加载要读 5.7GB，冷启动 30~90 秒都正常；最多等 150 秒
                 DateTime until = DateTime.Now.AddSeconds(150);
                 while (DateTime.Now < until)
                 {

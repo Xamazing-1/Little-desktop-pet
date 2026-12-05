@@ -29,7 +29,7 @@ namespace XiaoxiaoZhuochong
         public bool Autostart = false;
         public double Affection = 60.0;      // 好感度 0~200，初始 60
         public bool ChatPanel = false;       // 启动时是否把对话面板一起摆出来（默认藏着，右键唤出）
-        public string AiModel = "";          // 指定 models\ 下的 gguf 文件名；空 = 取第一个
+        public string AiModel = "";          // 指定 models\ 下的 gguf 文件名；空 = 优先 Qwen3.5
 
         public static Settings Load(string path)
         {
@@ -115,7 +115,7 @@ namespace XiaoxiaoZhuochong
                 "affection=" + Affection.ToString("0.#", CultureInfo.InvariantCulture),
                 "",
                 "[ai]",
-                "# 本地 DeepSeek-R1-Distill-Qwen-7B（llama.cpp）。模型放 exe 同级的 models\\ 下。",
+                "# 本地 Qwen3.5-9B（llama.cpp）。模型放 exe 同级的 models\\ 下。",
                 "chat_panel=" + (ChatPanel ? "1" : "0"),
                 "ai_model=" + AiModel,
             };
