@@ -35,6 +35,7 @@ namespace XiaoxiaoZhuochong
         private bool douyinMonitorInit;
         private bool douyinMonitorBusy;
         private bool douyinMonitorPrimed;
+        private bool douyinMonitorCatchUpUnread;
         private int douyinModelWarmStarted;
         private readonly Dictionary<string, DouyinAutoState> douyinAutoStates =
             new Dictionary<string, DouyinAutoState>(StringComparer.OrdinalIgnoreCase);
@@ -52,7 +53,7 @@ namespace XiaoxiaoZhuochong
 
         // ------------------------------------------------------------ 生命周期
 
-        internal void StartDouyinMonitor(bool warmModel = false)
+        internal void StartDouyinMonitor(bool warmModel = false, bool catchUpUnread = false)
         {
             if (!DouyinCfg.AutoReply || !DouyinCfg.AutoSend || DouyinCfg.Allowed.Count == 0)
             {
@@ -60,6 +61,7 @@ namespace XiaoxiaoZhuochong
                     + " autoSend=" + DouyinCfg.AutoSend + " allowed=" + DouyinCfg.Allowed.Count);
                 return;
             }
+            if (catchUpUnread) douyinMonitorCatchUpUnread = true;
             if (douyinMonitorInit) { StartDouyinMonitorTimer(); return; }
             douyinMonitorInit = true;
             if (warmModel && !AiEngine.Running)
@@ -87,6 +89,8 @@ namespace XiaoxiaoZhuochong
             douyinMonitorInit = false;
             douyinMonitorBusy = false;
             douyinMonitorPrimed = false;
+            douyinMonitorCatchUpUnread = false;
+            douyinStartupUnread.Clear();
             douyinAutoStates.Clear();
             Log("douyin auto reply stopped");
         }
@@ -210,17 +214,23 @@ namespace XiaoxiaoZhuochong
 
             if (!douyinMonitorPrimed)
             {
+                bool catchUp = douyinMonitorCatchUpUnread;
                 for (int i = 0; i < list.Count; i++)
                 {
                     DouyinConversation it = list[i];
                     if (!DouyinCfg.IsAllowed(it.Name)) continue;
                     DouyinAutoState st = StateOf(it.Name);
                     st.Preview = it.Preview;
-                    st.Pending = false;
+                    st.Pending = catchUp && (it.Unread || douyinStartupUnread.Contains(it.Name));
+                    if (st.Pending && DouyinPreviewIsMedia(it.Preview)
+                        && !VideoLogic.LooksLikeVideoPreview(it.Preview))
+                        st.Pending = false;
                 }
                 douyinMonitorPrimed = true;
-                Log("douyin auto reply primed, ignored " + list.Count + " old conversation(s)");
-                return;
+                douyinMonitorCatchUpUnread = false;
+                douyinStartupUnread.Clear();
+                Log("douyin auto reply primed, catchUp=" + catchUp + " conversations=" + list.Count);
+                if (!catchUp) return;
             }
 
             int handled = 0;
