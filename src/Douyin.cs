@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -22,8 +23,13 @@ namespace XiaoxiaoZhuochong
         private CoreWebView2Environment douyinEnv;
         private Task<CoreWebView2Environment> douyinEnvTask;
         private TextBlock douyinStatus;
-        private ComboBox douyinShareTarget;
+        private TextBlock douyinShareButtonText;
         private Button douyinShareQuickButton;
+        private Popup douyinSharePopup;
+        private TextBox douyinShareSearch;
+        private StackPanel douyinShareList;
+        private string douyinShareMessage = "";
+        private bool douyinSharing;
         private bool douyinInit;
         private bool douyinContactsOpening;
         private DouyinConfig douyinCfg;
@@ -98,7 +104,7 @@ namespace XiaoxiaoZhuochong
             bar.Child = barGrid;
             dock.Children.Add(bar);
 
-            // 右下角：选一个白名单对象，点一下就分享当前视频，不再每次都弹发送框。
+            // 右下角：点「分享」先弹白名单好友列表，再选一个好友发送。
             Border quickBar = new Border();
             quickBar.Height = 48;
             quickBar.Background = new SolidColorBrush(Color.FromRgb(28, 32, 42));
@@ -108,42 +114,54 @@ namespace XiaoxiaoZhuochong
             Grid quickGrid = new Grid();
             quickGrid.ColumnDefinitions.Add(new ColumnDefinition());
             quickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            quickGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             TextBlock quickTip = new TextBlock();
-            quickTip.Text = "直接分享到白名单：";
+            quickTip.Text = "分享当前视频到白名单：";
             quickTip.FontFamily = CuteFont;
             quickTip.FontSize = 12;
             quickTip.Foreground = new SolidColorBrush(Color.FromRgb(190, 196, 212));
             quickTip.VerticalAlignment = VerticalAlignment.Center;
             quickGrid.Children.Add(quickTip);
 
-            douyinShareTarget = new ComboBox();
-            douyinShareTarget.FontFamily = CuteFont;
-            douyinShareTarget.FontSize = 12;
-            douyinShareTarget.Height = 28;
-            douyinShareTarget.Width = 220;
-            douyinShareTarget.Margin = new Thickness(8, 0, 8, 0);
-            douyinShareTarget.VerticalAlignment = VerticalAlignment.Center;
-            douyinShareTarget.SelectionChanged += delegate { DouyinUpdateShareButton(); };
-            Grid.SetColumn(douyinShareTarget, 1);
-            quickGrid.Children.Add(douyinShareTarget);
-
             douyinShareQuickButton = new Button();
-            douyinShareQuickButton.Content = "分享当前视频";
-            douyinShareQuickButton.FontFamily = CuteFont;
-            douyinShareQuickButton.FontSize = 12;
-            douyinShareQuickButton.Height = 30;
-            douyinShareQuickButton.Padding = new Thickness(14, 3, 14, 3);
-            douyinShareQuickButton.Background = new SolidColorBrush(Color.FromRgb(232, 112, 142));
-            douyinShareQuickButton.Foreground = Brushes.White;
+            douyinShareQuickButton.Height = 32;
+            douyinShareQuickButton.Padding = new Thickness(0);
+            douyinShareQuickButton.Background = Brushes.Transparent;
             douyinShareQuickButton.BorderThickness = new Thickness(0);
+            douyinShareQuickButton.HorizontalAlignment = HorizontalAlignment.Right;
+            douyinShareQuickButton.ToolTip = "选一个白名单好友，分享当前抖音视频";
             douyinShareQuickButton.Click += delegate { DouyinShareCurrent(); };
-            Grid.SetColumn(douyinShareQuickButton, 2);
+
+            Border sharePill = new Border();
+            sharePill.Background = new SolidColorBrush(Color.FromRgb(254, 44, 85));
+            sharePill.CornerRadius = new CornerRadius(16);
+            sharePill.Padding = new Thickness(15, 0, 17, 0);
+            StackPanel sharePillContent = new StackPanel();
+            sharePillContent.Orientation = Orientation.Horizontal;
+            sharePillContent.VerticalAlignment = VerticalAlignment.Center;
+            TextBlock shareArrow = new TextBlock();
+            shareArrow.Text = "➦";
+            shareArrow.FontFamily = new FontFamily("Segoe UI Symbol");
+            shareArrow.FontSize = 17;
+            shareArrow.Foreground = Brushes.White;
+            shareArrow.Margin = new Thickness(0, 0, 6, 1);
+            shareArrow.VerticalAlignment = VerticalAlignment.Center;
+            sharePillContent.Children.Add(shareArrow);
+            douyinShareButtonText = new TextBlock();
+            douyinShareButtonText.Text = "分享";
+            douyinShareButtonText.FontFamily = CuteFont;
+            douyinShareButtonText.FontSize = 12;
+            douyinShareButtonText.Foreground = Brushes.White;
+            douyinShareButtonText.VerticalAlignment = VerticalAlignment.Center;
+            sharePillContent.Children.Add(douyinShareButtonText);
+            sharePill.Child = sharePillContent;
+            douyinShareQuickButton.Content = sharePill;
+            Grid.SetColumn(douyinShareQuickButton, 1);
             quickGrid.Children.Add(douyinShareQuickButton);
 
             quickBar.Child = quickGrid;
             dock.Children.Add(quickBar);
+            CreateDouyinSharePopup();
             RefreshDouyinShareTargets();
 
             douyinWeb = new WebView2();
@@ -155,10 +173,15 @@ namespace XiaoxiaoZhuochong
             {
                 Log("douyin window closed");
                 try { if (douyinWeb != null) douyinWeb.Dispose(); } catch { }
+                try { if (douyinSharePopup != null) douyinSharePopup.IsOpen = false; } catch { }
                 douyinWeb = null;
                 douyinStatus = null;
-                douyinShareTarget = null;
+                douyinShareButtonText = null;
                 douyinShareQuickButton = null;
+                douyinSharePopup = null;
+                douyinShareSearch = null;
+                douyinShareList = null;
+                douyinShareMessage = "";
                 douyinWin = null;
                 douyinInit = false;
             };
@@ -200,48 +223,246 @@ namespace XiaoxiaoZhuochong
             catch { }
         }
 
+        private void CreateDouyinSharePopup()
+        {
+            douyinSharePopup = new Popup();
+            douyinSharePopup.PlacementTarget = douyinShareQuickButton;
+            douyinSharePopup.Placement = PlacementMode.Top;
+            douyinSharePopup.HorizontalOffset = -250;
+            douyinSharePopup.VerticalOffset = -8;
+            douyinSharePopup.AllowsTransparency = true;
+            douyinSharePopup.PopupAnimation = PopupAnimation.Fade;
+            douyinSharePopup.StaysOpen = false;
+
+            Border panel = new Border();
+            panel.Width = 340;
+            panel.MaxHeight = 470;
+            panel.Background = new SolidColorBrush(Color.FromRgb(27, 30, 38));
+            panel.BorderBrush = new SolidColorBrush(Color.FromRgb(62, 67, 82));
+            panel.BorderThickness = new Thickness(1);
+            panel.CornerRadius = new CornerRadius(14);
+            panel.Padding = new Thickness(14);
+
+            StackPanel root = new StackPanel();
+
+            Grid searchGrid = new Grid();
+            searchGrid.Height = 36;
+            Border searchBox = new Border();
+            searchBox.Background = new SolidColorBrush(Color.FromRgb(43, 47, 59));
+            searchBox.CornerRadius = new CornerRadius(18);
+            douyinShareSearch = new TextBox();
+            douyinShareSearch.Background = Brushes.Transparent;
+            douyinShareSearch.BorderThickness = new Thickness(0);
+            douyinShareSearch.Foreground = new SolidColorBrush(Color.FromRgb(235, 237, 244));
+            douyinShareSearch.FontFamily = CuteFont;
+            douyinShareSearch.FontSize = 13;
+            douyinShareSearch.Padding = new Thickness(14, 0, 10, 0);
+            douyinShareSearch.VerticalContentAlignment = VerticalAlignment.Center;
+            searchBox.Child = douyinShareSearch;
+
+            TextBlock placeholder = new TextBlock();
+            placeholder.Text = "搜索";
+            placeholder.Foreground = new SolidColorBrush(Color.FromRgb(140, 147, 164));
+            placeholder.FontFamily = CuteFont;
+            placeholder.FontSize = 13;
+            placeholder.Margin = new Thickness(14, 0, 0, 0);
+            placeholder.VerticalAlignment = VerticalAlignment.Center;
+            placeholder.IsHitTestVisible = false;
+
+            douyinShareSearch.TextChanged += delegate
+            {
+                placeholder.Visibility = string.IsNullOrEmpty(douyinShareSearch.Text)
+                    ? Visibility.Visible : Visibility.Collapsed;
+                BuildDouyinShareList(douyinShareSearch.Text);
+            };
+            douyinShareSearch.GotFocus += delegate
+            {
+                placeholder.Visibility = string.IsNullOrEmpty(douyinShareSearch.Text)
+                    ? Visibility.Visible : Visibility.Collapsed;
+            };
+            douyinShareSearch.LostFocus += delegate
+            {
+                placeholder.Visibility = string.IsNullOrEmpty(douyinShareSearch.Text)
+                    ? Visibility.Visible : Visibility.Collapsed;
+            };
+
+            searchGrid.Children.Add(searchBox);
+            searchGrid.Children.Add(placeholder);
+            root.Children.Add(searchGrid);
+
+            TextBlock header = new TextBlock();
+            header.Text = "分享给朋友";
+            header.Foreground = new SolidColorBrush(Color.FromRgb(168, 175, 193));
+            header.FontFamily = CuteFont;
+            header.FontSize = 12;
+            header.Margin = new Thickness(2, 14, 0, 8);
+            root.Children.Add(header);
+
+            douyinShareList = new StackPanel();
+            ScrollViewer scroll = new ScrollViewer();
+            scroll.MaxHeight = 330;
+            scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroll.Content = douyinShareList;
+            root.Children.Add(scroll);
+
+            TextBlock footer = new TextBlock();
+            footer.Text = "只显示白名单好友 · 点「分享」直接发到聊天";
+            footer.Foreground = new SolidColorBrush(Color.FromRgb(126, 133, 150));
+            footer.FontFamily = CuteFont;
+            footer.FontSize = 10;
+            footer.Margin = new Thickness(2, 10, 0, 0);
+            root.Children.Add(footer);
+
+            panel.Child = root;
+            douyinSharePopup.Child = panel;
+        }
+
+        private void ShowDouyinSharePanel()
+        {
+            if (douyinSharePopup == null) return;
+            if (douyinShareSearch != null) douyinShareSearch.Text = "";
+            BuildDouyinShareList("");
+            douyinSharePopup.IsOpen = true;
+            try { if (douyinShareSearch != null) douyinShareSearch.Focus(); } catch { }
+        }
+
+        private void BuildDouyinShareList(string filter)
+        {
+            if (douyinShareList == null) return;
+            douyinShareList.Children.Clear();
+            string q = (filter ?? "").Trim();
+            List<string> names = DouyinCfg.Allowed;
+            int shown = 0;
+            for (int i = 0; i < names.Count; i++)
+            {
+                string name = names[i];
+                if (q.Length > 0 && name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                douyinShareList.Children.Add(CreateDouyinShareRow(name));
+                shown++;
+            }
+            if (shown == 0)
+            {
+                TextBlock empty = new TextBlock();
+                empty.Text = q.Length == 0 ? "白名单里还没有好友，先点「识别互关」加人。" : "没找到这个好友。";
+                empty.Foreground = new SolidColorBrush(Color.FromRgb(150, 157, 174));
+                empty.FontFamily = CuteFont;
+                empty.FontSize = 12;
+                empty.Margin = new Thickness(4, 18, 0, 18);
+                empty.TextWrapping = TextWrapping.Wrap;
+                douyinShareList.Children.Add(empty);
+            }
+        }
+
+        private FrameworkElement CreateDouyinShareRow(string name)
+        {
+            Grid row = new Grid();
+            row.Height = 58;
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Border avatar = new Border();
+            avatar.Width = 38;
+            avatar.Height = 38;
+            avatar.CornerRadius = new CornerRadius(19);
+            avatar.Background = new SolidColorBrush(DouyinAvatarColor(name));
+            avatar.VerticalAlignment = VerticalAlignment.Center;
+            TextBlock initial = new TextBlock();
+            initial.Text = name.Length > 0 ? name.Substring(0, 1) : "?";
+            initial.Foreground = Brushes.White;
+            initial.FontFamily = CuteFont;
+            initial.FontSize = 15;
+            initial.HorizontalAlignment = HorizontalAlignment.Center;
+            initial.VerticalAlignment = VerticalAlignment.Center;
+            avatar.Child = initial;
+            Grid.SetColumn(avatar, 0);
+            row.Children.Add(avatar);
+
+            StackPanel info = new StackPanel();
+            info.VerticalAlignment = VerticalAlignment.Center;
+            info.Margin = new Thickness(10, 0, 8, 0);
+            TextBlock nameText = new TextBlock();
+            nameText.Text = name;
+            nameText.Foreground = new SolidColorBrush(Color.FromRgb(238, 240, 247));
+            nameText.FontFamily = CuteFont;
+            nameText.FontSize = 13;
+            nameText.TextTrimming = TextTrimming.CharacterEllipsis;
+            info.Children.Add(nameText);
+            TextBlock sub = new TextBlock();
+            sub.Text = "白名单好友";
+            sub.Foreground = new SolidColorBrush(Color.FromRgb(132, 139, 156));
+            sub.FontFamily = CuteFont;
+            sub.FontSize = 10;
+            sub.Margin = new Thickness(0, 2, 0, 0);
+            info.Children.Add(sub);
+            Grid.SetColumn(info, 1);
+            row.Children.Add(info);
+
+            Button share = DouyinSharePillButton("分享", 58);
+            share.VerticalAlignment = VerticalAlignment.Center;
+            share.Click += async delegate { await DouyinShareTo(name); };
+            Grid.SetColumn(share, 2);
+            row.Children.Add(share);
+
+            return row;
+        }
+
+        private static Color DouyinAvatarColor(string name)
+        {
+            Color[] colors = new Color[]
+            {
+                Color.FromRgb(232, 112, 142),
+                Color.FromRgb(100, 149, 237),
+                Color.FromRgb(112, 173, 71),
+                Color.FromRgb(230, 145, 56),
+                Color.FromRgb(147, 112, 219),
+                Color.FromRgb(64, 169, 178)
+            };
+            int sum = 0;
+            for (int i = 0; i < (name == null ? 0 : name.Length); i++) sum += name[i];
+            return colors[Math.Abs(sum) % colors.Length];
+        }
+
+        private Button DouyinSharePillButton(string text, double width)
+        {
+            Button button = new Button();
+            button.Width = width;
+            button.Height = 28;
+            button.Padding = new Thickness(0);
+            button.Background = Brushes.Transparent;
+            button.BorderThickness = new Thickness(0);
+            button.Focusable = false;
+
+            Border pill = new Border();
+            pill.Background = new SolidColorBrush(Color.FromRgb(254, 44, 85));
+            pill.CornerRadius = new CornerRadius(14);
+            pill.Padding = new Thickness(8, 0, 8, 0);
+            TextBlock label = new TextBlock();
+            label.Text = text;
+            label.Foreground = Brushes.White;
+            label.FontFamily = CuteFont;
+            label.FontSize = 12;
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.VerticalAlignment = VerticalAlignment.Center;
+            pill.Child = label;
+            button.Content = pill;
+            return button;
+        }
+
         private void RefreshDouyinShareTargets()
         {
-            if (douyinShareTarget == null || douyinShareQuickButton == null) return;
-            string keep = douyinShareTarget.SelectedItem as string;
-            douyinShareTarget.Items.Clear();
-            List<string> names = DouyinCfg.Allowed;
-            for (int i = 0; i < names.Count; i++) douyinShareTarget.Items.Add(names[i]);
-            if (douyinShareTarget.Items.Count == 0)
-            {
-                douyinShareTarget.SelectedIndex = -1;
-            }
-            else
-            {
-                int index = 0;
-                if (!string.IsNullOrEmpty(keep))
-                {
-                    for (int i = 0; i < douyinShareTarget.Items.Count; i++)
-                    {
-                        if (string.Equals((string)douyinShareTarget.Items[i], keep, StringComparison.OrdinalIgnoreCase))
-                        {
-                            index = i;
-                            break;
-                        }
-                    }
-                }
-                douyinShareTarget.SelectedIndex = index;
-            }
             DouyinUpdateShareButton();
+            if (douyinSharePopup != null && douyinSharePopup.IsOpen)
+            {
+                BuildDouyinShareList(douyinShareSearch == null ? "" : douyinShareSearch.Text);
+            }
         }
 
         private void DouyinUpdateShareButton()
         {
-            if (douyinShareQuickButton == null) return;
-            string target = douyinShareTarget == null ? "" : (douyinShareTarget.SelectedItem as string);
-            if (string.IsNullOrEmpty(target))
-            {
-                douyinShareQuickButton.Content = "先选白名单";
-            }
-            else
-            {
-                douyinShareQuickButton.Content = "分享给 " + target;
-            }
+            if (douyinShareButtonText == null) return;
+            douyinShareButtonText.Text = DouyinCfg.Allowed.Count == 0 ? "先加白名单" : "分享";
         }
 
         private async Task<CoreWebView2Environment> EnsureDouyinEnvAsync()
