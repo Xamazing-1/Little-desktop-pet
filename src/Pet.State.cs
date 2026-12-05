@@ -331,7 +331,7 @@ namespace XiaoxiaoZhuochong
             if ((state != St.Idle && state != St.SitIdle) || dragging) return false;
             if (particles.Count > 0) return false;
             if (bubbleAlpha > 0.004 || hugButton.Opacity > 0.004) return false;
-            if (affBar != null && affBar.Opacity < 0.995) return false;
+            if (affBar != null && affBar.Opacity > 0.005) return false;   // 好感条默认藏着，露出来时别降帧
             if (studyBar != null && studyBar.Opacity > 0.005) return false;
             return true;
         }

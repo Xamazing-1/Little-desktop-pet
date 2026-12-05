@@ -445,6 +445,11 @@ namespace XiaoxiaoZhuochong
             return new WF.ToolStripSeparator();
         }
 
+        private void ShowAffBarTemporarily()
+        {
+            affBarShowUntil = DateTime.Now.AddSeconds(6);
+        }
+
         private WF.ContextMenuStrip BuildMenu()
         {
             WF.ContextMenuStrip m = new WF.ContextMenuStrip();
@@ -503,7 +508,7 @@ namespace XiaoxiaoZhuochong
             WF.ToolStripMenuItem aff = new WF.ToolStripMenuItem("好感度");
             aff.DropDownItems.AddRange(new WF.ToolStripItem[]
             {
-                Mi("查看当前好感度", delegate { Say("现在是 " + cfg.Affection.ToString("0") + " / 200。", 3.5); }),
+                Mi("查看当前好感度", delegate { ShowAffBarTemporarily(); }),
                 Mi("+20", delegate { AddAffection(20.0); SaveCfg(); }),
                 Mi("-20", delegate { AddAffection(-20.0); SaveCfg(); }),
                 Mi("重置为 60", delegate

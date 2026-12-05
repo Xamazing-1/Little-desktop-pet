@@ -214,6 +214,7 @@ private double hungerBase = 22.0;
         private DateTime nextResistShow = DateTime.MinValue;
         private bool resistDragSaid;
         private Canvas affBar;
+        private DateTime affBarShowUntil = DateTime.MinValue;   // 默认藏起来，点“查看好感度”才临时露 6 秒
         private Border affTrack;
         private Border affFill;
         private TextBlock affHeart;
@@ -902,7 +903,7 @@ private double hungerBase = 22.0;
                 else { affFill.Background = AffFillHigh; affHeart.Foreground = AffHeartHigh; }
             }
 
-            FadeCanvas(affBar, (bubbleAlpha > 0.35 || !IsVisible) ? 0.0 : 1.0, 6.0);
+            FadeCanvas(affBar, (DateTime.Now < affBarShowUntil && bubbleAlpha <= 0.35 && IsVisible) ? 1.0 : 0.0, 6.0);
         }
 
         // 统一透明度缓动：接近目标就一步到位，免得小数点后无穷小的变化逼 WPF 每帧重绘
