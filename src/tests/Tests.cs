@@ -822,12 +822,17 @@ namespace XiaoxiaoZhuochong.Tests
                 {
                     File.WriteAllText(Path.Combine(vdir, "123.mp4"), "x");
                     File.WriteAllText(Path.Combine(vdir, "123.probe.txt"), "x");
+                    File.WriteAllText(Path.Combine(vdir, "123.audio.wav"), "x");
                     Directory.CreateDirectory(Path.Combine(vdir, "123.frames"));
                     File.WriteAllText(Path.Combine(vdir, "123.frames", "a.jpg"), "x");
+                    Directory.CreateDirectory(Path.Combine(vdir, "123.rec"));
+                    File.WriteAllText(Path.Combine(vdir, "123.rec", "rec_0000.jpg"), "x");
                     File.WriteAllText(Path.Combine(vdir, "123.md"), "- 本地：C:\\tmp\\123.mp4\r\n- 标题：测试", new System.Text.UTF8Encoding(false));
                     VideoLogic.DeleteVideoCache(vdir, "123");
                     True("看完删除 mp4", !File.Exists(Path.Combine(vdir, "123.mp4")), null);
                     True("看完删除抽帧目录", !Directory.Exists(Path.Combine(vdir, "123.frames")), null);
+                    True("看完删除录屏目录", !Directory.Exists(Path.Combine(vdir, "123.rec")), null);
+                    True("看完删除录音", !File.Exists(Path.Combine(vdir, "123.audio.wav")), null);
                     True("看完删除探针文本", !File.Exists(Path.Combine(vdir, "123.probe.txt")), null);
                     True("小记保留并标记已删除",
                         File.ReadAllText(Path.Combine(vdir, "123.md"), System.Text.Encoding.UTF8).IndexOf("已删除", StringComparison.Ordinal) >= 0,

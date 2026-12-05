@@ -222,8 +222,11 @@ namespace XiaoxiaoZhuochong
             try { File.Delete(Path.Combine(dir, id + ".mp4")); } catch { }
             try { File.Delete(Path.Combine(dir, id + ".mp4.part")); } catch { }
             try { File.Delete(Path.Combine(dir, id + ".probe.txt")); } catch { }
+            try { File.Delete(Path.Combine(dir, id + ".audio.wav")); } catch { }
             string frames = Path.Combine(dir, id + ".frames");
             try { if (Directory.Exists(frames)) Directory.Delete(frames, true); } catch { }
+            string rec = Path.Combine(dir, id + ".rec");
+            try { if (Directory.Exists(rec)) Directory.Delete(rec, true); } catch { }
             try
             {
                 string note = Path.Combine(dir, id + ".md");
