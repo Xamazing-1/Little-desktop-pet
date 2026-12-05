@@ -472,6 +472,26 @@ namespace XiaoxiaoZhuochong
             talk.DropDownItems.Add(Mi("重新进行初次设定…", delegate { ResetProfile(); }));
             m.Items.Add(talk);
 
+            // 刷抖音单独一项：扫码登录、识别联系人、白名单、分享和聊天
+            WF.ToolStripMenuItem douyin = new WF.ToolStripMenuItem("刷抖音");
+            douyin.DropDownItems.Add(Mi("打开抖音（扫码登录）…", delegate { OpenDouyin(); }));
+            douyin.DropDownItems.Add(Mi("打开消息页", delegate { DouyinOpenMessages(); }));
+            douyin.DropDownItems.Add(Mi("识别联系人 / 允许聊天的人…", delegate { DouyinManageContacts(); }));
+            douyin.DropDownItems.Add(Mi("分享抖音视频…", delegate { DouyinShare(); }));
+            douyin.DropDownItems.Add(Mi("用抖音聊天…", delegate { DouyinChat(); }));
+            douyin.DropDownItems.Add(Sep());
+            WF.ToolStripMenuItem douyinAuto = new WF.ToolStripMenuItem("白名单内自动发送");
+            douyinAuto.CheckOnClick = true;
+            douyinAuto.Checked = DouyinConfig.Load().AutoSend;
+            douyinAuto.Click += delegate
+            {
+                DouyinConfig c = DouyinConfig.Load();
+                c.AutoSend = douyinAuto.Checked;
+                c.Save();
+            };
+            douyin.DropDownItems.Add(douyinAuto);
+            m.Items.Add(douyin);
+
             // 坐下 / 站起：同一时刻只留一个——站着只给「坐下」，坐着只给「站起来」
             sitMenuItem = (WF.ToolStripMenuItem)Mi("让她坐下", delegate { ToggleSit(); });
             m.Items.Add(sitMenuItem);

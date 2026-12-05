@@ -68,6 +68,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestChat();
             TestPersona();
             TestMemoryTiers();
+            TestDouyinConfig();
 
             Console.WriteLine();
             Console.WriteLine("通过 " + passed + " 项，失败 " + failed.Count + " 项");
@@ -632,6 +633,45 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("旧格式按7天级读", ChatPersona.TierSevenDay, old.Tier);
             Eq("旧格式按1次读", 1, old.Mentions);
             Eq("旧格式正文", "对方喜欢冰美式", old.Text);
+        }
+
+        // ---------------------------------------------------------------- 抖音白名单
+        private static void TestDouyinConfig()
+        {
+            DouyinConfig c = new DouyinConfig();
+            c.ReadLines(new string[]
+            {
+                "# 注释",
+                "auto_send=0",
+                "allow=阿蓝|阿枫",
+                "allow=阿蓝",
+                "allow=",
+                "unknown=1"
+            });
+            Eq("抖音读 auto_send=0", false, c.AutoSend);
+            Eq("抖音白名单去重", 2, c.Allowed.Count);
+            Eq("抖音白名单阿蓝", true, c.IsAllowed("阿蓝"));
+            Eq("抖音白名单阿枫", true, c.IsAllowed(" 阿枫 "));
+            Eq("抖音白名单陌生人", false, c.IsAllowed("陌生人"));
+
+            c.SetAllowed(new string[] { " 阿蓝 ", "阿蓝", "", "阿紫|", "阿蓝" });
+            Eq("抖音设置白名单过滤", 2, c.Allowed.Count);
+            Eq("抖音白名单保留阿紫", true, c.IsAllowed("阿紫"));
+            Eq("抖音白名单去掉竖线后的组合名", false, c.IsAllowed("阿紫 阿枫"));
+            Eq("抖音清理竖线", "阿紫", DouyinConfig.Clean("阿紫|"));
+
+            c.AutoSend = true;
+            string[] lines = c.ToLines();
+            True("抖音落盘带 auto_send", Array.IndexOf(lines, "auto_send=1") >= 0, string.Join("\n", lines));
+            DouyinConfig round = new DouyinConfig();
+            round.ReadLines(lines);
+            Eq("抖音落盘读回 auto_send", true, round.AutoSend);
+            Eq("抖音落盘读回数量", 2, round.Allowed.Count);
+
+            string clean = DouyinConfig.Clean("  阿蓝\r\n阿枫|  ");
+            Eq("抖音清理换行和竖线", "阿蓝 阿枫", clean);
+            Eq("抖音清理空值", "", DouyinConfig.Clean(null));
+            Eq("抖音清理超长", 40, DouyinConfig.Clean(new string('猫', 50)).Length);
         }
 
     }

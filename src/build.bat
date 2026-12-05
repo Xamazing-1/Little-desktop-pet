@@ -28,6 +28,8 @@ rem 用通配符收全部 .cs：以前这里手写文件列表，加了 Pet.Guar
  /r:"%WPF%\WindowsBase.dll" ^
  /r:"%WPF%\PresentationCore.dll" ^
  /r:"%WPF%\PresentationFramework.dll" ^
+ /r:"%ROOT%\Microsoft.Web.WebView2.Core.dll" ^
+ /r:"%ROOT%\Microsoft.Web.WebView2.Wpf.dll" ^
  "%ROOT%\src\*.cs"
 
 if errorlevel 1 (

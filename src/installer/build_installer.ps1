@@ -29,6 +29,10 @@ if ($LASTEXITCODE -ne 0) { throw "Uninstall.cs 编译失败 ($LASTEXITCODE)" }
 $Stage = Join-Path $env:TEMP ("pet_payload_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Path $Stage -Force | Out-Null
 Copy-Item "$Root\小小桌宠.exe" $Stage
+# 抖音网页窗口用 WebView2；运行时已装在 Windows，托管的三个文件跟主程序放一起
+Copy-Item "$Root\Microsoft.Web.WebView2.Core.dll" $Stage
+Copy-Item "$Root\Microsoft.Web.WebView2.Wpf.dll" $Stage
+Copy-Item "$Root\WebView2Loader.dll" $Stage
 Copy-Item "$Root\使用说明.txt" $Stage
 New-Item -ItemType Directory -Path "$Stage\assets\fx" -Force | Out-Null
 Copy-Item "$Ico" "$Stage\assets\tray.ico"
