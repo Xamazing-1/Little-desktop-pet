@@ -1,4 +1,4 @@
-// 小小桌宠 安装程序 1.4.2
+// 小小桌宠 安装程序 1.4.3
 // 无管理员权限即可安装：默认装到 %LOCALAPPDATA%\小小桌宠，写 HKCU 免安装项与快捷方式。
 using System;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ using Microsoft.Win32;
 public class SetupForm : Form
 {
     const string AppName = "小小桌宠";
-    const string Version = "1.4.2";
+    const string Version = "1.4.3";
     const string ExeName = "小小桌宠.exe";
     const string UninstName = "卸载小小桌宠.exe";
 

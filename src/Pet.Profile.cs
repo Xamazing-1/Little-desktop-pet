@@ -672,12 +672,15 @@ namespace XiaoxiaoZhuochong
             lock (memoryGate) memories.Clear();
             profile.TurnsSinceMemory = 0;
             SaveProfile();
+            StopDouyinMonitor();
             try { if (File.Exists(historyPath)) File.Delete(historyPath); } catch { }
             try { if (File.Exists(memoryPath)) File.Delete(memoryPath); } catch { }
             try { if (File.Exists(corePath)) File.Delete(corePath); } catch { }
             try { if (Directory.Exists(memoryDir)) Directory.Delete(memoryDir, true); } catch { }
+            ClearDouyinChatMemory();
             EnsureCoreCard();
             EnsureLayeredMemory();
+            if (DouyinCfg.AutoReply) StartDouyinMonitor();
             Say("聊天记录和记忆都清掉了。我们重新开始。", 7.0);
         }
 
@@ -693,6 +696,7 @@ namespace XiaoxiaoZhuochong
                     Path.Combine(dataDir, "profile.ini.tmp"),
                     Path.Combine(dataDir, "memory.txt.tmp"),
                     Path.Combine(dataDir, "chat_history.txt.tmp"),
+                    Path.Combine(dataDir, "douyin_chat_history.txt.tmp"),
                     Path.Combine(memoryDir, "summary.md.tmp"),
                 };
                 for (int i = 0; i < files.Length; i++)

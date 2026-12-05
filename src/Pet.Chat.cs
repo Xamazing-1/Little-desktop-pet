@@ -306,9 +306,16 @@ namespace XiaoxiaoZhuochong
             string user = chatHistory[chatHistory.Count - 1].Content;
             ChatMemory[] memSnap = MemorySnapshot();
             string l2Details = BuildMemoryDetails(user, memSnap);
-            string json = ChatLogic.BuildRequestJson("local",
-                ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, memSnap,
-                    LoadCoreCard(), LoadMemorySummary(), l2Details), history, user,
+            string system = ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, memSnap,
+                LoadCoreCard(), LoadMemorySummary(), l2Details);
+            // 本地聊天提到抖音/朋友时，把最近的私信记忆接进来；不相关就不占上下文。
+            string douyinContext = DouyinBuildLocalContext(user);
+            if (douyinContext.Length > 0)
+            {
+                Log("douyin local context chars=" + douyinContext.Length);
+                system += "\n" + douyinContext;
+            }
+            string json = ChatLogic.BuildRequestJson("local", system, history, user,
                 ChatLogic.ReplyTokenBudget(user));
 
             StringBuilder full = new StringBuilder();

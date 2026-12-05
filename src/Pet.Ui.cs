@@ -510,6 +510,7 @@ namespace XiaoxiaoZhuochong
                 else StopDouyinMonitor();
             };
             douyin.DropDownItems.Add(douyinReply);
+            douyin.DropDownItems.Add(Mi("查看抖音聊天记忆…", delegate { OpenDouyinChatMemory(); }));
             m.Items.Add(douyin);
 
             // 坐下 / 站起：同一时刻只留一个——站着只给「坐下」，坐着只给「站起来」
