@@ -1,11 +1,12 @@
 # 小小桌宠 安装包构建（Setup.cs 内嵌 payload.zip + uninstall.exe）
-# 用法： pwsh -File .\src\installer\build_installer.ps1 [-Version 1.2]
+# 用法： pwsh -File <仓库>\src\installer\build_installer.ps1 [-Version 1.2] [-OutDir <输出目录>]
 param(
     [string]$Version = "1.2",
-    [string]$OutDir = "dist"
+    [string]$OutDir = ""
 )
 $ErrorActionPreference = "Stop"
-$Root = "."
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = Join-Path $Root "dist" }
 $Inst = "$Root\src\installer"
 $Csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $Gac = "C:\Windows\Microsoft.NET\assembly\GAC_MSIL"

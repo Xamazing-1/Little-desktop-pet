@@ -365,7 +365,7 @@ namespace XiaoxiaoZhuochong
             return false;
         }
 
-        /// <summary>用户可能只叫昵称前半段（“晓枫”），不一定说全名“测试好友”。</summary>
+        /// <summary>用户可能只叫昵称前半段，不一定说全名。</summary>
         private static bool DouyinTextMentionsContact(string text, string contact)
         {
             if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(contact)) return false;

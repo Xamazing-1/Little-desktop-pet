@@ -1,5 +1,5 @@
-﻿# 小小桌宠 · 单元测试
-# 用法：pwsh -NoProfile -File .\src\tests\run_tests.ps1
+# 小小桌宠 · 单元测试
+# 用法：pwsh -NoProfile -File <仓库>\src\tests\run_tests.ps1
 #
 # 不依赖任何测试框架/NuGet：用系统自带的 csc 直接把 Logic.cs + Settings.cs + Lines.cs + Tests.cs
 # 编译成一个临时 exe 跑一遍，打印 PASS/FAIL 并返回退出码（0 全过，1 有失败，其它=编译失败）。
