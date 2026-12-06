@@ -4,7 +4,7 @@
 
 一只常驻 Windows 桌面的 2D 桌面宠物。用系统自带的 .NET Framework 4.8 + csc 编译，**不需要 Visual Studio、不需要 SDK、不读其它进程内存、无广告**。普通桌宠功能和本地对话不联网；「刷抖音」需要联网，并使用本机 WebView2 Runtime。v1.1.0 起可以在她脚下的输入条里打字聊天，对话完全跑在本机（llama.cpp + Qwen3.5-9B），不经过任何云端接口；v1.5.9 起接入 Qwen2.5-VL-3B 看视频关键帧，v1.6.0 起支持抖音单张图片、聊天截图和 `[图文]` 分享卡片的本地识别、学习与回复。
 
-**下载**：到 [Releases](https://github.com/Xamazing-1/Little-desktop-pet/releases/latest) 下载最新的 `小小桌宠_安装程序_*.exe`。安装包不含模型权重，模型按 [快速开始](#快速开始) 放到安装目录。
+**下载**：到 [Releases](https://github.com/Xamazing-1/Little-desktop-pet/releases/latest) 下载最新的 `XiaoXiaoPet-Setup-*.exe` 安装包，或 `XiaoXiaoPet-v*-single.exe` 免安装版。安装包不含模型权重，模型按 [快速开始](#快速开始) 放到安装目录。
 
 ![待机 / 走路 / 抱小狐狸](docs/preview.png)
 
