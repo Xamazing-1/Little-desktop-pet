@@ -99,7 +99,7 @@
 - **L1/L2 记忆分层（v1.3.0）**：`data\memory\summary.md` 是 L1 缩略版，从仍然 active 的记忆里取最稳定的几条，每轮带进提示词；`data\memory\full\identity.md`、`projects.md`、`prefs.md`、`people.md`、`health.md`、`other.md` 是 L2 主题档案，只在对方这句话提到相关话题时带 1~2 个主题的细节。`memory.txt` 仍是唯一真相，负责梯度、遗忘和“最近记得什么”；L1/L2 是派生视图，遗忘的事不会从 L2 被重新翻出来。
 - **对话只围绕你（v1.2.0，v1.2.5 重构人设，v1.2.6 允许短承接）**：提示词把「渴望走出屏幕、却只能以桌宠形式陪在你身边的小女孩」设为永久身份，要求口语短句、可以吐槽反问、偶尔用「害」「啊这」「对吧」「嗯呢」、不懂直说、不自称助手或程序、不每次结尾问「还有什么事吗」；同时保留第一人称、只聊你本人、不扩展外部话题的边界。v1.2.6 起允许无信息量承接，偶尔只回「哈哈哈哈」「确实」「绝了」「懂了」或一个语气词，不要求每句都完整。v1.2.4 起出口再加一层禁用词 / 停止词，出现「很高兴为您服务」「需要注意的是」「综上所述」这类内容就从命中处截断。
 - **数据清理（v1.2.0，v1.3.0 含 L1/L2，v1.4.3 含抖音私信记忆，v1.5.5 含视频学习，v1.5.6 含问答学习，v1.6.0 含图片学习）**：右键「对话与人设」→「清除聊天记录（含记忆）」会删掉历史、分级记忆、L1/L2 档案、核心卡、抖音私信记忆、`data\video_learning` 视频笔记、`data\image_learning` 图片笔记和图片文件、`data\learned_qa.md` 问答记录，并重新生成空白核心卡模板；名字/称呼/人设保留。「清理缓存」只删日志和临时文件。
-- **本地模型（v1.1.0，v1.3.2 换 Qwen3.5）**：第一次说话时拉起 `runtime\llama\llama-server.exe`（b12919 Vulkan 构建，`-ngl 99 -c 8192 --jinja`），通过 `127.0.0.1:18099` 的 OpenAI 兼容接口流式取字；默认优先 `models\Qwen3.5-9B-Q4_K_M.gguf`（Q4_K_M 约 5.68 GB）。退出桌宠时一起 kill，不留后台进程。Qwen3.5 默认会先想一段，请求里用 `chat_template_kwargs.enable_thinking=false` 关掉，只保留直接回答。采样按活人感调：`temperature 0.9 / top_p 0.9 / top_k 50 / frequency_penalty 0.3`；日常最多 480 token，长问题或明确要解释时临时放到 768。
+- **本地模型（v1.1.0，v1.3.2 换 Qwen3.5）**：第一次说话时拉起 `runtime\llama\llama-server.exe`（b12919 Vulkan 构建，`-ngl 99 -c 8192 --jinja`），通过 `127.0.0.1:18099` 的本地 HTTP 兼容接口流式取字；默认优先 `models\Qwen3.5-9B-Q4_K_M.gguf`（Q4_K_M 约 5.68 GB）。退出桌宠时一起 kill，不留后台进程。Qwen3.5 默认会先想一段，请求里用 `chat_template_kwargs.enable_thinking=false` 关掉，只保留直接回答。采样按活人感调：`temperature 0.9 / top_p 0.9 / top_k 50 / frequency_penalty 0.3`；日常最多 480 token，长问题或明确要解释时临时放到 768。
 
 ## 快速开始
 
