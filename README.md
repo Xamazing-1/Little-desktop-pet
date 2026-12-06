@@ -164,9 +164,7 @@ pwsh -NoProfile -File src\tests\run_tests.ps1
 | `study_minutes` | 默认看书时长（1~120） |
 | `affection` | 好感度 0~200 |
 | `autostart` | 开机自启（写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`） |
-| `[ai] chat_panel` | 启动时是否摆出对话面板（1/0，默认 0，右键唤出） |
-| `[ai] ai_model` | 指定 `models\` 下的 gguf 文件名，空 = 取第一个 |
-| `[ai]` 其它 | llama-server 参数写死在 `AiEngine.cs`（端口 18099、ctx 8192、`-ngl 99`） |
+| 对话设置 | 见同目录 `settings.ini`；输入条开关、模型文件名和 llama-server 参数都在这一段 |
 | `[vision] vision` | 是否启用本地视觉模型（1/0，默认 1；缺模型时自动跳过） |
 | `[vision] vision_model` | 主模型文件名，空 = `models\vision` 下第一个非 mmproj 的 gguf |
 | `[vision] vision_mmproj` | 视觉投影文件名，空 = 第一个 `mmproj*.gguf` |
@@ -185,7 +183,7 @@ pwsh -NoProfile -File src\tests\run_tests.ps1
 │  ├─ ChatLogic.cs         对话纯逻辑（人设/请求 JSON/SSE 解析/去思考段，可单测）
 │  ├─ ChatPersona.cs       人设/称呼/记忆提示词与记忆解析（纯逻辑，可单测）
 │  ├─ Pet.Profile.cs       对话档案、长期记忆、聊天记录、初次设定与清理
-│  ├─ AiEngine.cs          llama-server 进程管理（找模型、启动、健康检查、kill）
+│  ├─ 对话进程管理         llama-server 启动、健康检查、kill
 │  ├─ VisionEngine.cs      视觉模型进程管理 + 关键帧 caption（Qwen2.5-VL，按需启动）
 │  ├─ Pet.cs               主窗口：字段、构造、Tick、鼠标输入
 │  ├─ Pet.Chat.cs          对话输入条（无边框透明窗、输入框、头顶气泡回话、跟随定位）
