@@ -1,6 +1,10 @@
-# 小小桌宠 · XiaoXiao Desktop Pet · v1.5.7
+# 小小桌宠 · XiaoXiao Desktop Pet · v1.6.1
 
-一只常驻 Windows 桌面的 2D 桌面宠物。用系统自带的 .NET Framework 4.8 + csc 编译，**不需要 Visual Studio、不需要 SDK、不读其它进程内存、无广告**。普通桌宠功能和本地对话不联网；v1.4.0 的「刷抖音」需要联网，并使用本机 WebView2 Runtime。v1.1.0 起可以在她脚下的输入条里打字聊天（v1.1.2 起默认收起，右键唤出），模型完全跑在本机（llama.cpp + Qwen3.5-9B），不经过任何云端接口。
+[![GitHub release](https://img.shields.io/github/v/release/Xamazing-1/Little-desktop-pet?label=release)](https://github.com/Xamazing-1/Little-desktop-pet/releases/latest)
+
+一只常驻 Windows 桌面的 2D 桌面宠物。用系统自带的 .NET Framework 4.8 + csc 编译，**不需要 Visual Studio、不需要 SDK、不读其它进程内存、无广告**。普通桌宠功能和本地对话不联网；「刷抖音」需要联网，并使用本机 WebView2 Runtime。v1.1.0 起可以在她脚下的输入条里打字聊天，对话完全跑在本机（llama.cpp + Qwen3.5-9B），不经过任何云端接口；v1.5.9 起接入 Qwen2.5-VL-3B 看视频关键帧，v1.6.0 起支持抖音单张图片、聊天截图和 `[图文]` 分享卡片的本地识别、学习与回复。
+
+**下载**：到 [Releases](https://github.com/Xamazing-1/Little-desktop-pet/releases/latest) 下载最新的 `小小桌宠_安装程序_*.exe`。安装包不含模型权重，模型按 [快速开始](#快速开始) 放到安装目录。
 
 ![待机 / 走路 / 抱小狐狸](docs/preview.png)
 
@@ -99,9 +103,9 @@
 
 ## 快速开始
 
-**直接用**：双击 `dist\single\小小桌宠.exe`（约 88 MB）。角色帧、字体、托盘图标、对话框、使用说明，以及 WebView2 / NAudio 托管依赖和 WebView2Loader 都已经在 exe 本体里，**不再需要 `assets` 目录和旁边那 4 个 DLL**。第一次启动出现在屏幕右下角。
+**直接用**：从 [Releases](https://github.com/Xamazing-1/Little-desktop-pet/releases/latest) 下载安装包，装到任意目录；也可以双击 `dist\single\小小桌宠.exe`（约 88 MB）。角色帧、字体、托盘图标、对话框、使用说明，以及 WebView2 / NAudio 托管依赖和 WebView2Loader 都已经在 exe 本体里，**不再需要 `assets` 目录和旁边那 4 个 DLL**。第一次启动出现在屏幕右下角。
 
-想用对话功能，再把 `models\Qwen3.5-9B-Q4_K_M.gguf` 与 `runtime\llama\` 放到 exe 同级（安装包不含这两个，见 `使用说明.txt` 第八节）。模型约 5.4 GB，塞进 exe 会让单文件变成 10 GB 级自解压包，所以仍作为可选运行库外置。
+安装包和单文件版都**不含模型权重**。想用对话功能，把 `models\Qwen3.5-9B-Q4_K_M.gguf` 与 `runtime\llama\` 放到 exe 同级（安装版放到安装目录，见 `使用说明.txt` 第八节）。模型约 5.4 GB，塞进 exe 会让单文件变成 10 GB 级自解压包，所以仍作为可选运行库外置。
 
 想让视频真正“看懂画面”，再把 `Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf` 和 `mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf` 放到 `models\vision\`（约 2.8 GB）；没有视觉模型时，视频仍按 OCR/ASR/标题工作，不会影响启动。
 
@@ -124,7 +128,7 @@ pwsh -NoProfile -File src\build_single.ps1
 
 ```powershell
 pwsh -NoProfile -File src\tests\run_tests.ps1
-# 通过 519 项，失败 0 项 / ALL PASS
+# 通过 527 项，失败 0 项 / ALL PASS
 ```
 
 ## 玩法与状态机
