@@ -2,11 +2,13 @@
 // 入口在 DouyinMonitor：预览是 [视频] 时不再跳过，而是抓链接、录屏、离线拆视频。
 // 第一步不再下载原视频：打开视频页，把播放器铺满屏幕外窗口，一边录画面一边录系统声音。
 // 拆解交给 runtime\video\videohelper.exe（Windows 自带 OCR + whisper），
+// 关键帧再交给本地 Qwen2.5-VL 补一层人物/动物/动作/场景描述；
 // 主程序只负责：录屏、调度、把结果压成一小段视频小传喂给本地 Qwen。
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -22,6 +24,7 @@ namespace XiaoxiaoZhuochong
     internal sealed class VideoUnderstandingResult
     {
         public string Url = "";
+        public string Id = "";
         public string Title = "";
         public string Author = "";
         public string LocalPath = "";
@@ -51,9 +54,19 @@ namespace XiaoxiaoZhuochong
         private async Task<VideoUnderstandingResult> DouyinUnderstandVideoAsync(string contact, string pageUrl, string incoming)
         {
             VideoUnderstandingResult r = new VideoUnderstandingResult();
-            r.Url = DouyinShareLogic.NormalizeUrl(pageUrl);
-            if (r.Url.Length == 0) r.Url = pageUrl ?? "";
-            r.Title = DouyinShareLogic.CleanTitle(incoming ?? "");
+            bool modal = string.Equals(pageUrl, "modal", StringComparison.OrdinalIgnoreCase);
+            r.Url = modal ? "" : DouyinShareLogic.NormalizeUrl(pageUrl);
+            if (r.Url.Length == 0 && !modal) r.Url = pageUrl ?? "";
+            string seedTitle = incoming ?? "";
+            bool looksLikeShareTitle = seedTitle.IndexOf("[分享]", StringComparison.Ordinal) >= 0
+                || seedTitle.IndexOf("[视频]", StringComparison.Ordinal) >= 0
+                || (seedTitle.Length > 0 && seedTitle.Length <= 30
+                    && seedTitle.IndexOf("哈哈", StringComparison.Ordinal) < 0
+                    && seedTitle.IndexOf("不是", StringComparison.Ordinal) < 0
+                    && seedTitle.IndexOf("怎么", StringComparison.Ordinal) < 0
+                    && seedTitle.IndexOf('？') < 0 && seedTitle.IndexOf('?') < 0
+                    && seedTitle.IndexOf('。') < 0);
+            r.Title = looksLikeShareTitle ? DouyinShareLogic.CleanTitle(seedTitle) : "";
 
             lock (douyinVideoGate)
             {
@@ -67,18 +80,34 @@ namespace XiaoxiaoZhuochong
 
             try
             {
-                string id = VideoLogic.SafeVideoId(r.Url);
+                string id = modal ? ("modal_" + VideoLogic.SafeVideoId(incoming ?? "")) : VideoLogic.SafeVideoId(r.Url);
+                r.Id = id;
+                if (modal) r.Url = "douyin-modal:" + id;
                 string dir = DouyinVideoCacheDir();
                 string recDir = Path.Combine(dir, id + ".rec");
                 string rawWav = Path.Combine(dir, id + ".audio.wav");
                 string probeTxt = Path.Combine(dir, id + ".probe.txt");
                 string frames = Path.Combine(dir, id + ".frames");
 
-                VideoPageInfo info = await DouyinRecordVideoAsync(r.Url, id, dir);
+                VideoPageInfo info = modal
+                    ? await DouyinRecordCurrentVideoAsync(id, dir)
+                    : await DouyinRecordVideoAsync(r.Url, id, dir);
                 if (info != null)
                 {
-                    r.Title = DouyinShareLogic.CleanTitle(info.Title);
+                    if (!modal) r.Title = DouyinShareLogic.CleanTitle(info.Title);
                     r.Author = VideoLogic.CleanPromptText(info.Author, 40);
+                }
+
+                // 同一个作者可能分享很多条视频，不能只用“无法沟通”这类作者名做 modal ID；
+                // 用标题、作者、时长合成稳定指纹，避免第二条视频被当成已学过直接跳过。
+                if (modal && info != null)
+                {
+                    string fp = (info.Title ?? "") + "|" + (info.Author ?? "") + "|"
+                        + info.Duration.ToString("0.###", CultureInfo.InvariantCulture);
+                    string key = VideoLogic.SafeVideoId((incoming ?? "") + "|" + fp);
+                    if (key.Length > 0) r.Url = "douyin-modal:" + key;
+                    // 弹层里的 info.Title 常常是聊天联系人名，不是视频标题；
+                    // 保留 incoming 里的分享作者名，至少不会把小传写成对方的昵称。
                 }
 
                 VideoProbeData data = null;
@@ -89,22 +118,34 @@ namespace XiaoxiaoZhuochong
                     data = await DouyinRunVideoProbeAsync(id, recDir, rawWav, probeTxt, frames);
                 }
                 if (data == null) data = new VideoProbeData();
+                await DouyinEnrichVideoVisionAsync(data);
                 if (r.Title.Length == 0 && info != null) r.Title = DouyinShareLogic.CleanTitle(info.Title);
                 if (r.Author.Length == 0 && info != null) r.Author = VideoLogic.CleanPromptText(info.Author, 40);
 
-                r.Context = VideoLogic.BuildContext(data, r.Title, r.Author, r.Url, 760);
+                r.Context = VideoLogic.BuildContext(data, r.Title, r.Author, r.Url, 760,
+                    info != null ? info.Description : "");
                 r.MemoryLine = VideoLogic.BuildMemoryLine(data, r.Title, r.Url);
                 try { DouyinWriteVideoNote(id, r, data); } catch { }
                 DouyinTrimVideoCache(id);
                 Log("douyin video understood contact=" + contact + " id=" + id
                     + " recorded=" + r.Recorded + " frames=" + data.Frames.Count
                     + " asr=" + data.Asr.Length + " ocrFrames=" + CountOcr(data));
+                if (modal)
+                {
+                    await DouyinMonitorCloseVideoAsync();
+                    await DouyinMonitorRestoreChatAsync();
+                }
                 return r;
             }
             catch (Exception ex)
             {
                 Log("douyin video understand fail " + ex.Message);
                 r.Context = "对方发来一个抖音视频，但这边没加载出来，只看到分享文案。";
+                if (modal)
+                {
+                    try { Task closeTask = DouyinMonitorCloseVideoAsync(); if (closeTask == null) { } } catch { }
+                    try { Task restoreTask = DouyinMonitorRestoreChatAsync(); if (restoreTask == null) { } } catch { }
+                }
                 return r;
             }
             finally
@@ -119,6 +160,86 @@ namespace XiaoxiaoZhuochong
             if (d == null) return 0;
             for (int i = 0; i < d.Frames.Count; i++) if (d.Frames[i].Ocr.Length > 0) n++;
             return n;
+        }
+
+        // ------------------------------------------------------------ 视觉模型：给关键帧补画面语义
+
+        private async Task DouyinEnrichVideoVisionAsync(VideoProbeData data)
+        {
+            if (data == null || data.Frames.Count == 0 || !VisionEngine.Enabled) return;
+            if (!VisionEngine.Available)
+            {
+                Log("douyin vision skipped: models\\vision 下没有主模型/mmproj");
+                return;
+            }
+
+            List<VideoFrameNote> picked = new List<VideoFrameNote>();
+            int total = data.Frames.Count;
+            int limit = VisionEngine.MaxFrames <= 0 ? 1 : VisionEngine.MaxFrames;
+            if (limit > 3) limit = 3;
+            for (int i = 0; i < total && picked.Count < limit; i++)
+            {
+                int idx;
+                if (limit == 1) idx = total / 2;
+                else if (picked.Count == 0) idx = 0;
+                else if (picked.Count == 1 && limit >= 2) idx = total / 2;
+                else idx = total - 1;
+                if (idx < 0) idx = 0;
+                if (idx >= total) idx = total - 1;
+                VideoFrameNote f = data.Frames[idx];
+                if (f == null || string.IsNullOrEmpty(f.Path) || !File.Exists(f.Path)) continue;
+                if (picked.Contains(f)) continue;
+                picked.Add(f);
+            }
+
+            if (picked.Count == 0)
+            {
+                Log("douyin vision skipped: 没有可读的关键帧");
+                return;
+            }
+
+            try
+            {
+                bool ok = await Task.Run(new Func<bool>(VisionEngine.EnsureStarted));
+                if (!ok)
+                {
+                    Log("douyin vision model not ready: " + VisionEngine.LastError);
+                    return;
+                }
+
+                List<string> caps = new List<string>();
+                for (int i = 0; i < picked.Count; i++)
+                {
+                    VideoFrameNote f = picked[i];
+                    string path = f.Path;
+                    string cap = await Task.Run(new Func<string>(delegate
+                    {
+                        return VisionEngine.DescribeImage(path);
+                    }));
+                    if (cap.Length < 4) continue;
+                    f.Vision = cap;
+                    bool dup = false;
+                    for (int k = 0; k < caps.Count; k++)
+                        if (caps[k] == cap) { dup = true; break; }
+                    if (!dup) caps.Add(cap);
+                    // 第一帧已经能说清人物/场景时不再看第二帧：视频回复优先快，
+                    // 两帧各十几秒，等两帧足够让好友觉得桌宠“卡住了”。
+                    if (caps.Count == 1 && cap.Length >= 26 && i + 1 < picked.Count) break;
+                }
+                if (caps.Count > 0)
+                {
+                    data.Vision = VideoLogic.CleanPromptText(string.Join("；", caps.ToArray()), 240);
+                    Log("douyin vision ok frames=" + caps.Count + " chars=" + data.Vision.Length);
+                }
+                else
+                {
+                    Log("douyin vision returned empty");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("douyin vision fail " + ex.Message);
+            }
         }
 
         // ------------------------------------------------------------ 抖音视频页：读标题 + 直链
@@ -198,6 +319,7 @@ namespace XiaoxiaoZhuochong
                 if (r.Author.Length > 0) b.AppendLine("- 作者：" + r.Author);
                 if (r.LocalPath.Length > 0) b.AppendLine("- 本地：" + r.LocalPath);
                 b.AppendLine("- 时长：" + data.Duration.ToString("0.##") + " 秒");
+                if (data.Vision.Length > 0) b.AppendLine("- 画面：" + data.Vision);
                 b.AppendLine("- 语音：" + (data.Asr.Length > 0 ? data.Asr : "无"));
                 b.AppendLine();
                 b.AppendLine("## 关键画面");
@@ -205,6 +327,7 @@ namespace XiaoxiaoZhuochong
                 {
                     VideoFrameNote f = data.Frames[i];
                     b.AppendLine("- " + f.Time.ToString("0.0") + "s " + f.Look
+                        + (f.Vision.Length > 0 ? "；画面：" + f.Vision : "")
                         + (f.Ocr.Length > 0 ? "；文字：" + f.Ocr : ""));
                 }
                 File.WriteAllText(path, b.ToString(), new UTF8Encoding(false));

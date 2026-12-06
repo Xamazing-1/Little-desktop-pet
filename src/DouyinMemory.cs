@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -155,18 +156,67 @@ namespace XiaoxiaoZhuochong
                 l.Time = DateTime.Now.AddSeconds(-i);
                 l.Contact = contact;
                 l.FromMe = m.FromMe;
-                l.Text = m.Text;
+                l.Text = DouyinNormalizeMessageText(contact, m.Text);
                 page.Add(l);
             }
             if (page.Count == 0) return;
 
             List<DouyinChatLine> old = DouyinHistoryRecent(contact, 40);
-            int overlap = DouyinChatLog.OverlapPrefix(page, old);
-            int newCount = page.Count - overlap;
-            if (newCount <= 0) return;
+            // 旧记录里可能还保留“联系人：[分享视频]”的原始写法，比较前先归一化，
+            // 否则一次重启就会把同一段聊天当成新消息重复落盘。
+            for (int i = 0; i < old.Count; i++)
+                old[i].Text = DouyinNormalizeMessageText(contact, old[i].Text);
+            int appendStart = DouyinHistoryAppendStart(page, old);
+            if (appendStart >= page.Count) return;
             List<DouyinChatLine> todo = new List<DouyinChatLine>();
-            for (int i = overlap; i < page.Count; i++) todo.Add(page[i]);
+            for (int i = appendStart; i < page.Count; i++) todo.Add(page[i]);
             if (todo.Count > 0) DouyinHistoryAppendMany(contact, todo);
+            Log("douyin history append start=" + appendStart + " page=" + page.Count + " old=" + old.Count);
+        }
+
+        // 页面是旧→新，历史也是旧→新。找页面里和“历史尾部”最长的一段重合，
+        // 只补它后面的新消息；这样即使页面比历史多出更早的消息，也不会整段重录。
+        private static int DouyinHistoryAppendStart(List<DouyinChatLine> page, List<DouyinChatLine> old)
+        {
+            if (page == null || page.Count == 0 || old == null || old.Count == 0) return 0;
+            int bestLen = 0;
+            int bestEnd = -1;
+            for (int end = page.Count - 1; end >= 0; end--)
+            {
+                int maxLen = Math.Min(old.Count, end + 1);
+                for (int len = maxLen; len > bestLen; len--)
+                {
+                    bool same = true;
+                    for (int k = 0; k < len; k++)
+                    {
+                        DouyinChatLine a = page[end - len + 1 + k];
+                        DouyinChatLine b = old[old.Count - len + k];
+                        if (a == null || b == null || a.FromMe != b.FromMe
+                            || !string.Equals(a.Text, b.Text, StringComparison.Ordinal))
+                        { same = false; break; }
+                    }
+                    if (!same) continue;
+                    bestLen = len;
+                    bestEnd = end;
+                    break;
+                }
+            }
+            return bestEnd >= 0 ? bestEnd + 1 : 0;
+        }
+
+        private static string DouyinNormalizeMessageText(string contact, string text)
+        {
+            string s = (text ?? "").Trim();
+            string c = (contact ?? "").Trim();
+            if (c.Length == 0) return s;
+            string prefix = c + "：";
+            if (!s.StartsWith(prefix, StringComparison.Ordinal)) return s;
+            string rest = s.Substring(prefix.Length).Trim();
+            // 引用分享卡片时抖音会写成“联系人：[分享视频]”，这不是第三个人在说话。
+            if (rest.StartsWith("[分享", StringComparison.Ordinal)
+                || rest.StartsWith("[视频]", StringComparison.Ordinal))
+                return rest;
+            return s;
         }
 
         private string DouyinHistoryTranscript(string contact, int max)
@@ -175,7 +225,8 @@ namespace XiaoxiaoZhuochong
             if (lines.Count == 0) return "";
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < lines.Count; i++)
-                sb.Append(lines[i].FromMe ? "我：" : "对方：").Append(lines[i].Text).Append('\n');
+                sb.Append(lines[i].FromMe ? "我：" : "对方：")
+                    .Append(DouyinNormalizeMessageText(contact, lines[i].Text)).Append('\n');
             return sb.ToString();
         }
 
@@ -188,25 +239,52 @@ namespace XiaoxiaoZhuochong
             for (int i = 0; i < lines.Count; i++)
             {
                 if (lines[i].FromMe) continue;
-                sb.Append("对方：").Append(lines[i].Text).Append('\n');
+                sb.Append("对方：").Append(DouyinNormalizeMessageText(contact, lines[i].Text)).Append('\n');
             }
             return sb.ToString();
         }
 
         /// <summary>自动回复只带该联系人自己的历史，最后一条如果就是当前 incoming，交给请求的 user 字段，避免重复。</summary>
-        private ChatTurn[] DouyinHistoryTurnsForReply(string contact, string incoming, int max)
+        private ChatTurn[] DouyinHistoryTurnsForReply(string contact, string incoming, int max, bool skipCorrections = false)
         {
             List<DouyinChatLine> lines = DouyinHistoryRecent(contact, max + 1);
             if (lines.Count > 0)
             {
                 DouyinChatLine last = lines[lines.Count - 1];
-                if (!last.FromMe && string.Equals(last.Text, incoming, StringComparison.Ordinal))
+                string lastText = DouyinNormalizeMessageText(contact, last.Text);
+                string incomingText = DouyinNormalizeMessageText(contact, incoming);
+                // 视频回复的 incoming 会带「[视频]」前缀，历史里只有「[分享] xxx」；
+                // 不剥掉就会把当前视频同时塞进历史和请求的 user 字段，模型容易把标题当台词。
+                string incomingBare = incomingText.Replace("[视频]", "").Trim();
+                if (!last.FromMe && (string.Equals(lastText, incomingText, StringComparison.Ordinal)
+                    || string.Equals(lastText, incomingBare, StringComparison.Ordinal)))
                     lines.RemoveAt(lines.Count - 1);
             }
-            ChatTurn[] r = new ChatTurn[lines.Count];
+            List<ChatTurn> r = new List<ChatTurn>();
             for (int i = 0; i < lines.Count; i++)
-                r[i] = new ChatTurn(lines[i].FromMe ? "assistant" : "user", lines[i].Text);
-            return r;
+            {
+                string text = DouyinNormalizeMessageText(contact, lines[i].Text ?? "");
+                // 启动问候不属于真实对话，重复发给模型只会让它学成一开口就刷屏。
+                if (lines[i].FromMe && text.IndexOf("我来刷抖音啦", StringComparison.Ordinal) >= 0) continue;
+                // 单独一个 @ 只是叫人，不是完整的一句话；不把它当成一轮回复目标。
+                if (!lines[i].FromMe && Regex.IsMatch(text, @"^@[^\s]{1,20}$")) continue;
+                // 视频回复只看这条视频，别把上一轮“胡男人/目份/错字”的纠错链再喂给模型。
+                if (skipCorrections && DouyinHistoryLooksLikeCorrection(text)) continue;
+                string role = lines[i].FromMe ? "assistant" : "user";
+                if (r.Count > 0 && r[r.Count - 1].Role == role && r[r.Count - 1].Content == text) continue;
+                r.Add(new ChatTurn(role, text));
+            }
+            return r.ToArray();
+        }
+
+        private static bool DouyinHistoryLooksLikeCorrection(string text)
+        {
+            string s = text ?? "";
+            return s.IndexOf("错字", StringComparison.Ordinal) >= 0
+                || s.IndexOf("听岔", StringComparison.Ordinal) >= 0
+                || s.IndexOf("目份", StringComparison.Ordinal) >= 0
+                || s.IndexOf("胡男人", StringComparison.Ordinal) >= 0
+                || s.IndexOf("不是胡", StringComparison.Ordinal) >= 0;
         }
 
         // ------------------------------------------------------------ 联系人长期小记

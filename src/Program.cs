@@ -28,6 +28,9 @@ namespace XiaoxiaoZhuochong
         [STAThread]
         private static void Main()
         {
+            // 先把 exe 内置的托管依赖/WebView2 原生加载器接上，再碰 WPF 和窗口类型。
+            EmbeddedAssemblies.Register();
+
             bool created;
             mutex = new Mutex(true, "XiaoxiaoZhuochong.SingleInstance", out created);
             if (!created)
@@ -71,7 +74,7 @@ namespace XiaoxiaoZhuochong
                 CrashLog("startup", ex);
                 // 启动失败给用户看得懂的一句话，完整堆栈在 error.log 里
                 string msg = ex is FileNotFoundException
-                    ? "找不到素材文件：\n" + ex.Message + "\n\n请把 assets 目录和 exe 放在一起。"
+                    ? "内置素材读取失败：\n" + ex.Message + "\n\n请确认 exe 没有被杀软截断；开发时也可以把 assets 目录放在 exe 旁边。"
                     : ex.Message;
                 System.Windows.MessageBox.Show(msg, "小小桌宠 · 启动失败");
             }

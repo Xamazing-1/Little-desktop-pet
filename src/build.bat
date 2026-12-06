@@ -15,27 +15,12 @@ if not exist "%CSC%" (
   exit /b 1
 )
 
-rem 用通配符收全部 .cs：以前这里手写文件列表，加了 Pet.Guard.cs / Logic.cs 忘了补，脚本就编不过
-"%CSC%" /nologo /noconfig /target:winexe /platform:x64 /optimize+ /codepage:65001 ^
- /out:"%ROOT%\小小桌宠.exe" ^
- /win32icon:"%ROOT%\assets\tray.ico" ^
- /win32manifest:"%ROOT%\src\app.manifest" ^
- /r:"%GAC%\System\v4.0_4.0.0.0__b77a5c561934e089\System.dll" ^
- /r:"%GAC%\System.Core\v4.0_4.0.0.0__b77a5c561934e089\System.Core.dll" ^
- /r:"%GAC%\System.Xaml\v4.0_4.0.0.0__b77a5c561934e089\System.Xaml.dll" ^
- /r:"%GAC%\System.Windows.Forms\v4.0_4.0.0.0__b77a5c561934e089\System.Windows.Forms.dll" ^
- /r:"%GAC%\System.Drawing\v4.0_4.0.0.0__b03f5f7f11d50a3a\System.Drawing.dll" ^
- /r:"%WPF%\WindowsBase.dll" ^
- /r:"%WPF%\PresentationCore.dll" ^
- /r:"%WPF%\PresentationFramework.dll" ^
- /r:"%ROOT%\Microsoft.Web.WebView2.Core.dll" ^
- /r:"%ROOT%\Microsoft.Web.WebView2.Wpf.dll" ^
- /r:"%ROOT%\NAudio.dll" ^
- "%ROOT%\src\*.cs"
-
+rem 主程序：单文件构建（素材、WebView2/NAudio 托管依赖、WebView2Loader 全部嵌进 exe）
+rem 先关掉正在运行的实例，否则 exe 被占用会写不进去
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\src\build_single.ps1" -OutDir "%ROOT%"
 if errorlevel 1 (
   echo.
-  echo 编译失败。
+  echo 单文件主程序编译失败。
   pause
   exit /b 1
 )

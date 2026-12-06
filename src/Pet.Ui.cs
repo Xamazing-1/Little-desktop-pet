@@ -412,7 +412,8 @@ namespace XiaoxiaoZhuochong
                 notify = new WF.NotifyIcon();
                 try
                 {
-                    notify.Icon = new SD.Icon(IconPath);
+                    SD.Icon embeddedIcon = ResourceBundle.CreateIcon("tray.ico");
+                    notify.Icon = embeddedIcon != null ? embeddedIcon : new SD.Icon(IconPath);
                 }
                 catch
                 {
@@ -506,9 +507,38 @@ namespace XiaoxiaoZhuochong
                     else Say("好，我只回白名单里的人，每 90 秒最多一句。", 5.0);
                     StartDouyinMonitor(true);
                 }
-                else StopDouyinMonitor();
+                else
+                {
+                    if (c.VideoLearn)
+                    {
+                        StartDouyinMonitor(true);
+                        Say("好，消息先不自动回了，视频还会继续学。", 5.0);
+                    }
+                    else StopDouyinMonitor();
+                }
             };
             douyin.DropDownItems.Add(douyinReply);
+            WF.ToolStripMenuItem douyinLearn = new WF.ToolStripMenuItem("学习我分享的抖音视频");
+            douyinLearn.CheckOnClick = true;
+            douyinLearn.Checked = DouyinConfig.Load().VideoLearn;
+            douyinLearn.Click += delegate
+            {
+                DouyinConfig c = DouyinConfig.Load();
+                c.VideoLearn = douyinLearn.Checked;
+                c.Save();
+                douyinCfg = c;
+                if (c.VideoLearn)
+                {
+                    StartDouyinMonitor(true);
+                    Say("好，你分享的视频我会看，也会记下来。", 6.0);
+                }
+                else
+                {
+                    if (!c.AutoReply) StopDouyinMonitor();
+                    else Say("嗯，视频先不学了，消息还是会照常回。", 5.0);
+                }
+            };
+            douyin.DropDownItems.Add(douyinLearn);
             douyin.DropDownItems.Add(Mi("查看抖音聊天记忆…", delegate { OpenDouyinChatMemory(); }));
             m.Items.Add(douyin);
 
@@ -662,7 +692,9 @@ namespace XiaoxiaoZhuochong
             string path = Path.Combine(AppDir, "使用说明.txt");
             try
             {
-                if (File.Exists(path)) System.Diagnostics.Process.Start("notepad.exe", "\"" + path + "\"");
+                if (!File.Exists(path)) path = ResourceBundle.ExtractToCache("使用说明.txt");
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    System.Diagnostics.Process.Start("notepad.exe", "\"" + path + "\"");
                 else Say("说明文件不见啦。", 3.0);
             }
             catch { }

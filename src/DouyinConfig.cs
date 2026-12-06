@@ -12,6 +12,8 @@ namespace XiaoxiaoZhuochong
     {
         public bool AutoSend = true;
         public bool AutoReply = true;
+        // 视频学习独立于自动回复：可以只学视频，不回好友消息。
+        public bool VideoLearn = true;
         public readonly List<string> Allowed = new List<string>();
 
         public static string ConfigPath
@@ -83,6 +85,10 @@ namespace XiaoxiaoZhuochong
                 {
                     AutoReply = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase));
                 }
+                else if (key == "video_learn")
+                {
+                    VideoLearn = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase));
+                }
                 else if (key == "allow" || key == "allowed")
                 {
                     // 兼容早期用 | 分隔的一行写法
@@ -102,6 +108,7 @@ namespace XiaoxiaoZhuochong
             lines.Add("# 小小桌宠 · 抖音白名单；这里不保存账号密码，登录态在 data\\douyin_web");
             lines.Add("auto_send=" + (AutoSend ? "1" : "0"));
             lines.Add("auto_reply=" + (AutoReply ? "1" : "0"));
+            lines.Add("video_learn=" + (VideoLearn ? "1" : "0"));
             for (int i = 0; i < Allowed.Count; i++) lines.Add("allow=" + Allowed[i]);
             return lines.ToArray();
         }

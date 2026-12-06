@@ -22,7 +22,18 @@ namespace XiaoxiaoZhuochong
     {
         private async Task<VideoPageInfo> DouyinRecordVideoAsync(string pageUrl, string id, string dir)
         {
-            if (string.IsNullOrEmpty(pageUrl)) return null;
+            return await DouyinRecordVideoCoreAsync(pageUrl, id, dir, false);
+        }
+
+        private async Task<VideoPageInfo> DouyinRecordCurrentVideoAsync(string id, string dir)
+        {
+            return await DouyinRecordVideoCoreAsync("", id, dir, true);
+        }
+
+        private async Task<VideoPageInfo> DouyinRecordVideoCoreAsync(string pageUrl, string id, string dir, bool reuse)
+        {
+            if (reuse && (douyinMonitorWeb == null || douyinMonitorWeb.CoreWebView2 == null)) return null;
+            if (!reuse && string.IsNullOrEmpty(pageUrl)) return null;
             string recDir = Path.Combine(dir, id + ".rec");
             string rawWav = Path.Combine(dir, id + ".audio.wav");
             string manifest = Path.Combine(recDir, "manifest.txt");
@@ -39,27 +50,50 @@ namespace XiaoxiaoZhuochong
             try
             {
                 CoreWebView2Environment env = await EnsureDouyinEnvAsync();
-                w = new Window();
-                w.Title = "抖音视频录屏";
-                w.Width = 540;
-                w.Height = 960;
-                w.Left = -32000;
-                w.Top = -32000;
-                w.WindowStyle = WindowStyle.None;
-                w.ResizeMode = ResizeMode.NoResize;
-                w.ShowInTaskbar = false;
-                w.ShowActivated = false;
-                web = new WebView2();
-                w.Content = web;
-                w.Show();
-                await web.EnsureCoreWebView2Async(env);
-                if (web.CoreWebView2 == null) return null;
-
-                web.CoreWebView2.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e)
+                if (reuse)
                 {
-                    try { e.Handled = true; } catch { }
-                };
-                web.CoreWebView2.Navigate(pageUrl);
+                    web = douyinMonitorWeb;
+                    try
+                    {
+                        if (douyinMonitorWin != null)
+                        {
+                            douyinMonitorWin.Left = 0;
+                            douyinMonitorWin.Top = 0;
+                            douyinMonitorWin.Width = 540;
+                            douyinMonitorWin.Height = 960;
+                            douyinMonitorWin.Opacity = 0.02;
+                            douyinMonitorWin.Topmost = false;
+                            douyinMonitorWin.Show();
+                        }
+                    }
+                    catch { }
+                }
+                else
+                {
+                    w = new Window();
+                    w.Title = "抖音视频录屏";
+                    w.Width = 540;
+                    w.Height = 960;
+                    w.Left = 0;
+                    w.Top = 0;
+                    w.Opacity = 0.02;
+                    w.WindowStyle = WindowStyle.None;
+                    w.ResizeMode = ResizeMode.NoResize;
+                    w.ShowInTaskbar = false;
+                    w.ShowActivated = false;
+                    w.Topmost = true;
+                    web = new WebView2();
+                    w.Content = web;
+                    w.Show();
+                    await web.EnsureCoreWebView2Async(env);
+                    if (web.CoreWebView2 == null) return null;
+
+                    web.CoreWebView2.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e)
+                    {
+                        try { e.Handled = true; } catch { }
+                    };
+                    web.CoreWebView2.Navigate(pageUrl);
+                }
 
                 string src = "";
                 for (int i = 0; i < 40; i++)
@@ -89,7 +123,7 @@ namespace XiaoxiaoZhuochong
                 }
                 try
                 {
-                    w.Dispatcher.Invoke(new Action(delegate { w.Width = targetW; w.Height = targetH; }));
+                    if (w != null) w.Dispatcher.Invoke(new Action(delegate { w.Width = targetW; w.Height = targetH; }));
                 }
                 catch { }
                 await Task.Delay(400);
@@ -119,35 +153,48 @@ namespace XiaoxiaoZhuochong
                 }
 
                 // 播放器铺满窗口，去掉页面其余部分，录屏里只留视频画面。
-                string prep = @"(function(){
-                    try{
-                        var v=document.querySelector('video');
-                        if(!v) return '';
-                        document.documentElement.style.background='#000';
-                        document.body.innerHTML='';
-                        document.body.style.margin='0';
-                        document.body.style.background='#000';
-                        document.body.style.overflow='hidden';
-                        v.controls=false;
-                        v.loop=false;
-                        v.muted=false;
-                        v.volume=1;
-                        v.style.position='fixed';
-                        v.style.left='0';
-                        v.style.top='0';
-                        v.style.width='100vw';
-                        v.style.height='100vh';
-                        v.style.objectFit='contain';
-                        v.style.background='#000';
-                        v.style.zIndex='2147483647';
-                        document.body.appendChild(v);
-                        try{ v.currentTime=0; }catch(e){}
-                        try{ v.play(); }catch(e){}
-                        return 'ok';
-                    }catch(e){return '';}
-                })()";
+                // 弹层本身已经全屏时不要再拆 DOM：把 video 挪出 React 容器会导致 CapturePreview 录到黑屏。
+                string prep = reuse
+                    ? @"(function(){
+                        try{
+                            var v=document.querySelector('[class*=""commonModalFullScreen""] video, video');
+                            if(!v) return '';
+                            v.controls=false;
+                            v.loop=false;
+                            v.muted=false;
+                            v.volume=1;
+                            try{ v.currentTime=0; }catch(e){}
+                            try{ v.play(); }catch(e){}
+                            return 'ok';
+                        }catch(e){return '';}
+                    })()"
+                    : @"(function(){
+                        try{
+                            var v=document.querySelector('video');
+                            if(!v) return '';
+                            document.documentElement.style.background='#000';
+                            document.body.style.background='#000';
+                            document.body.style.overflow='hidden';
+                            v.controls=false;
+                            v.loop=false;
+                            v.muted=false;
+                            v.volume=1;
+                            v.style.position='fixed';
+                            v.style.left='0';
+                            v.style.top='0';
+                            v.style.width='100vw';
+                            v.style.height='100vh';
+                            v.style.objectFit='contain';
+                            v.style.background='#000';
+                            v.style.zIndex='2147483647';
+                            try{ v.currentTime=0; }catch(e){}
+                            try{ v.play(); }catch(e){}
+                            return 'ok';
+                        }catch(e){return '';}
+                    })()";
                 await DouyinEvalUserGestureAsync(web, prep);
                 await Task.Delay(300);
+                Log("douyin video prep done reuse=" + reuse + " modal=" + (reuse ? "yes" : "no"));
 
                 List<string> lines = new List<string>();
                 lines.Add("DURATION\t" + duration.ToString("0.###", CultureInfo.InvariantCulture));
@@ -167,7 +214,7 @@ namespace XiaoxiaoZhuochong
                     double d = DouyinJsonNumber(state, "d");
                     if (t > lastT) lastT = t;
                     if (state.IndexOf("\"e\":true", StringComparison.Ordinal) >= 0) break;
-                    if (d > 0.5 && t >= d - 0.12) break;
+                    if (duration > 0.5 && t >= duration - 0.12) break;
 
                     try
                     {
@@ -222,8 +269,24 @@ namespace XiaoxiaoZhuochong
                 try { if (audio != null) audio.StopRecording(); } catch { }
                 try { if (audio != null) audio.Dispose(); } catch { }
                 try { if (audioWriter != null) audioWriter.Dispose(); } catch { }
-                try { if (w != null) w.Close(); } catch { }
-                try { if (web != null) web.Dispose(); } catch { }
+                try { if (!reuse && w != null) w.Close(); } catch { }
+                try { if (!reuse && web != null) web.Dispose(); } catch { }
+                if (reuse)
+                {
+                    try
+                    {
+                        if (douyinMonitorWin != null)
+                        {
+                            douyinMonitorWin.Left = -32000;
+                            douyinMonitorWin.Top = -32000;
+                            douyinMonitorWin.Width = 1000;
+                            douyinMonitorWin.Height = 760;
+                            douyinMonitorWin.Opacity = 1;
+                            douyinMonitorWin.Topmost = false;
+                        }
+                    }
+                    catch { }
+                }
             }
         }
 

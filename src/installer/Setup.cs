@@ -1,4 +1,4 @@
-// 小小桌宠 安装程序 1.5.3
+// 小小桌宠 安装程序 1.5.9
 // 无管理员权限即可安装：默认装到 %LOCALAPPDATA%\小小桌宠，写 HKCU 免安装项与快捷方式。
 using System;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ using Microsoft.Win32;
 public class SetupForm : Form
 {
     const string AppName = "小小桌宠";
-    const string Version = "1.5.3";
+    const string Version = "1.5.9";
     const string ExeName = "小小桌宠.exe";
     const string UninstName = "卸载小小桌宠.exe";
 
@@ -256,7 +256,7 @@ public class SetupForm : Form
             lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { Path.Combine(dir, ExeName) });
             lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { dir });
             lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "小小桌宠 —— 会说话、会撒娇的桌面小女仆" });
-            lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { Path.Combine(dir, "assets\\tray.ico") + ",0" });
+            lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { Path.Combine(dir, ExeName) + ",0" });
             lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
         }
         catch { }
@@ -270,7 +270,7 @@ public class SetupForm : Form
             k.SetValue("DisplayVersion", Version);
             k.SetValue("Publisher", "小小桌宠");
             k.SetValue("InstallLocation", dir);
-            k.SetValue("DisplayIcon", Path.Combine(dir, "assets\\tray.ico"));
+            k.SetValue("DisplayIcon", Path.Combine(dir, ExeName));
             k.SetValue("UninstallString", "\"" + Path.Combine(dir, UninstName) + "\"");
             k.SetValue("NoModify", 1, RegistryValueKind.DWord);
             k.SetValue("NoRepair", 1, RegistryValueKind.DWord);

@@ -16,6 +16,8 @@ namespace XiaoxiaoZhuochong
         public double Time;
         public string Ocr = "";
         public string Look = "";
+        public string Path = "";       // 关键帧本地路径，视觉模型直接读它
+        public string Vision = "";     // 视觉模型对这一帧的中文描述
     }
 
     internal sealed class VideoProbeData
@@ -25,6 +27,7 @@ namespace XiaoxiaoZhuochong
         public string Title = "";
         public string Author = "";
         public string Description = "";
+        public string Vision = "";     // 整条视频的画面摘要（由关键帧视觉描述拼成）
         public string Error = "";
         public readonly List<VideoFrameNote> Frames = new List<VideoFrameNote>();
 
@@ -33,7 +36,7 @@ namespace XiaoxiaoZhuochong
             get
             {
                 return Duration > 0 || Asr.Length > 0 || Frames.Count > 0
-                    || Title.Length > 0 || Description.Length > 0;
+                    || Title.Length > 0 || Description.Length > 0 || Vision.Length > 0;
             }
         }
     }
@@ -44,9 +47,17 @@ namespace XiaoxiaoZhuochong
         public static bool LooksLikeVideoPreview(string preview)
         {
             string s = preview ?? "";
+            // 图片、图集、图文卡片走图片识别，不能被 [分享] 误送进视频链路。
+            if (s.IndexOf("[图片]", StringComparison.Ordinal) >= 0
+                || s.IndexOf("[图文]", StringComparison.Ordinal) >= 0
+                || s.IndexOf("[图集]", StringComparison.Ordinal) >= 0
+                || s.IndexOf("[照片]", StringComparison.Ordinal) >= 0) return false;
             if (s.IndexOf("[视频]", StringComparison.Ordinal) >= 0) return true;
+            if (s.IndexOf("[分享]", StringComparison.Ordinal) >= 0) return true;
             if (s.IndexOf("分享了一个视频", StringComparison.Ordinal) >= 0) return true;
             if (s.IndexOf("分享了视频", StringComparison.Ordinal) >= 0) return true;
+            if (s.IndexOf("分享视频", StringComparison.Ordinal) >= 0) return true;
+            if (s.IndexOf("分享作品", StringComparison.Ordinal) >= 0) return true;
             return ContainsVideoLink(s);
         }
 
@@ -139,7 +150,8 @@ namespace XiaoxiaoZhuochong
                         continue;
                     }
                     if (key == "ASR") { d.Asr = CleanPromptText(Unb64(f.Length > 1 ? f[1] : ""), 700); continue; }
-                    if (key == "OCR" || key == "LOOK")
+                    if (key == "VISION") { d.Vision = CleanPromptText(Unb64(f.Length > 1 ? f[1] : ""), 260); continue; }
+                    if (key == "FRAME" || key == "OCR" || key == "LOOK")
                     {
                         double t;
                         if (f.Length < 3) continue;
@@ -152,9 +164,16 @@ namespace XiaoxiaoZhuochong
                             map[t] = n;
                             order.Add(t);
                         }
-                        string val = CleanPromptText(Unb64(f[2]), key == "OCR" ? 240 : 24);
-                        if (key == "OCR") n.Ocr = val;
-                        else n.Look = val;
+                        if (key == "FRAME")
+                        {
+                            n.Path = f[2] ?? "";
+                        }
+                        else
+                        {
+                            string val = CleanPromptText(Unb64(f[2]), key == "OCR" ? 240 : 24);
+                            if (key == "OCR") n.Ocr = val;
+                            else n.Look = val;
+                        }
                     }
                 }
                 order.Sort();
@@ -164,16 +183,34 @@ namespace XiaoxiaoZhuochong
             return d;
         }
 
-        public static string BuildContext(VideoProbeData d, string title, string author, string url, int maxChars)
+        public static string BuildContext(VideoProbeData d, string title, string author, string url, int maxChars, string description = "")
         {
             if (d == null) d = new VideoProbeData();
             StringBuilder b = new StringBuilder();
             b.Append("对方刚分享了一个抖音视频。");
             string t = CleanPromptText(title, 80);
             string a = CleanPromptText(author, 40);
+            string desc = CleanPromptText(description, 120);
             if (t.Length > 0) b.Append("标题：").Append(t).Append("。");
             if (a.Length > 0) b.Append("作者：").Append(a).Append("。");
+            if (desc.Length > 0 && desc != t) b.Append("页面文案：").Append(desc).Append("。");
             if (d.Duration > 0) b.Append("时长约 ").Append(Math.Round(d.Duration).ToString(CultureInfo.InvariantCulture)).Append(" 秒。");
+
+            string vision = CleanPromptText(d.Vision, 220);
+            if (vision.Length == 0 && d.Frames.Count > 0)
+            {
+                List<string> caps = new List<string>();
+                HashSet<string> seenVision = new HashSet<string>(StringComparer.Ordinal);
+                for (int i = 0; i < d.Frames.Count && caps.Count < 3; i++)
+                {
+                    string s = CleanPromptText(d.Frames[i].Vision, 80);
+                    if (s.Length < 4 || seenVision.Contains(s)) continue;
+                    seenVision.Add(s);
+                    caps.Add(s);
+                }
+                vision = CleanPromptText(string.Join("；", caps.ToArray()), 220);
+            }
+            if (vision.Length > 0) b.Append("画面内容：").Append(vision).Append("。");
 
             if (d.Asr.Length > 0)
                 b.Append("语音里说：").Append(d.Asr).Append("。");

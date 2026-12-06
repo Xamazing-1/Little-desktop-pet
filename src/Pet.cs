@@ -337,6 +337,11 @@ private double hungerBase = 22.0;
         {
             cfg = Settings.Load(ConfigPath);
             AiEngine.PreferredModel = cfg.AiModel ?? "";
+            VisionEngine.Enabled = cfg.VisionEnabled;
+            VisionEngine.PreferredModel = cfg.VisionModel ?? "";
+            VisionEngine.PreferredMmproj = cfg.VisionMmproj ?? "";
+            VisionEngine.GpuLayers = cfg.VisionGpuLayers;
+            VisionEngine.MaxFrames = cfg.VisionMaxFrames;
             InitChatData();
             LoadFrames();
             LoadPuff();
@@ -484,6 +489,7 @@ private double hungerBase = 22.0;
             HideChat();
             StopDouyinMonitor();
             AiEngine.Stop();            // 把 llama-server 一起带走，别留后台进程
+            VisionEngine.Stop();        // 视觉模型也是按需起的，退出时一起收掉
             cfg.X = Left;
             cfg.Y = Top;
             FlushCfg();                 // 退出前把防抖中的改动立刻落盘
@@ -497,6 +503,7 @@ private double hungerBase = 22.0;
             HideChat();
             StopDouyinMonitor();
             AiEngine.Stop();
+            VisionEngine.Stop();
             cfg.X = Left;
             cfg.Y = Top;
             FlushCfg();

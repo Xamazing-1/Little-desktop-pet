@@ -25,6 +25,7 @@ $files = @(
     (Join-Path $src "Lines.cs"),
     (Join-Path $src "ChatPersona.cs"),
     (Join-Path $src "ChatLogic.cs"),
+    (Join-Path $src "AskLogic.cs"),
     (Join-Path $src "DouyinConfig.cs"),
     (Join-Path $src "DouyinChatLog.cs"),
     (Join-Path $src "DouyinShareLogic.cs"),

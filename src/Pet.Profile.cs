@@ -87,6 +87,20 @@ namespace XiaoxiaoZhuochong
                     int n;
                     if (int.TryParse(v, out n)) profile.TurnsSinceMemory = Math.Max(0, n);
                 }
+                else if (k == "pending_question") profile.PendingQuestion = ChatPersona.Clean(v, 80);
+                else if (k == "pending_question_topic") profile.PendingQuestionTopic = ChatPersona.Clean(v, 80);
+                else if (k == "pending_question_time") profile.PendingQuestionTime = ChatPersona.Clean(v, 20);
+            }
+            // 隔了两天的追问就不接着问了，避免一开机拿旧问题硬套新回答。
+            if (!string.IsNullOrEmpty(profile.PendingQuestionTime))
+            {
+                DateTime asked = ChatPersona.ParseTime(profile.PendingQuestionTime, DateTime.MinValue);
+                if (asked == DateTime.MinValue || (DateTime.Now - asked).TotalHours > 48)
+                {
+                    profile.PendingQuestion = "";
+                    profile.PendingQuestionTopic = "";
+                    profile.PendingQuestionTime = "";
+                }
             }
             profile.PetName = ChatPersona.SafePetName(profile.PetName);
             if (!profile.Onboarded)
@@ -110,6 +124,9 @@ namespace XiaoxiaoZhuochong
                     "persona=" + ChatPersona.Clean(profile.Persona, 120),
                     "onboarded=" + (profile.Onboarded ? "1" : "0"),
                     "turns_since_memory=" + profile.TurnsSinceMemory,
+                    "pending_question=" + ChatPersona.Clean(profile.PendingQuestion, 80),
+                    "pending_question_topic=" + ChatPersona.Clean(profile.PendingQuestionTopic, 80),
+                    "pending_question_time=" + profile.PendingQuestionTime,
                 };
                 string tmp = profilePath + ".tmp";
                 File.WriteAllLines(tmp, lines, new UTF8Encoding(false));
@@ -678,9 +695,12 @@ namespace XiaoxiaoZhuochong
             try { if (File.Exists(corePath)) File.Delete(corePath); } catch { }
             try { if (Directory.Exists(memoryDir)) Directory.Delete(memoryDir, true); } catch { }
             ClearDouyinChatMemory();
+            VideoLearningClear();
+            ImageLearningClear();
+            AskLearningClear();
             EnsureCoreCard();
             EnsureLayeredMemory();
-            if (DouyinCfg.AutoReply) StartDouyinMonitor();
+            if (DouyinCfg.AutoReply || DouyinCfg.VideoLearn) StartDouyinMonitor();
             Say("聊天记录和记忆都清掉了。我们重新开始。", 7.0);
         }
 
@@ -713,6 +733,7 @@ namespace XiaoxiaoZhuochong
             MessageBoxResult r = MessageBox.Show("会重新问你的名字、称呼和人设，现有设定会被覆盖。\n\n继续吗？",
                 "小小桌宠 · 重新设定", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (r != MessageBoxResult.Yes) return;
+            ClearPendingQuestion();
             profile = new ChatProfile();
             profile.Onboarded = false;
             profile.TurnsSinceMemory = 0;

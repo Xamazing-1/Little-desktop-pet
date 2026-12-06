@@ -1,4 +1,4 @@
-// 小小桌宠 · 本地模型引擎（llama.cpp 的 llama-server）
+// 小小桌宠 · 本地对话组件（llama.cpp 的 llama-server）
 // 只在需要说话时把 llama-server.exe 拉起来，问完就留着复用；退出桌宠时一起收掉。
 // 这里不碰 WPF，只做：找文件、起进程、等 /health、杀进程。
 
@@ -24,7 +24,7 @@ namespace XiaoxiaoZhuochong
 
         public static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
 
-        /// <summary>settings.ini 里 [ai] ai_model= 指定的文件名；空 = 优先 Qwen3.5，再取第一个。</summary>
+        /// <summary>settings.ini 里 [ai] ai_model= 指定的文件名；空 = 优先默认文件，再取第一个。</summary>
         public static string PreferredModel = "";
 
         public static bool Running
@@ -34,7 +34,7 @@ namespace XiaoxiaoZhuochong
 
         public static string LastError { get { return lastError; } }
 
-        /// <summary>优先 Qwen3.5-9B，其次 models 目录下第一个 gguf；没有就返回空串。</summary>
+        /// <summary>优先默认文件，其次 models 目录下第一个 gguf；没有就返回空串。</summary>
         public static string FindModel()
         {
             try
@@ -87,7 +87,7 @@ namespace XiaoxiaoZhuochong
                     if (Running) return true;
                     if (starting == 0) break;
                 }
-                err = lastError.Length > 0 ? lastError : "模型还在启动，稍等一下再发。";
+                err = lastError.Length > 0 ? lastError : "我还没准备好，稍等一下再发。";
                 return false;
             }
 
@@ -95,8 +95,8 @@ namespace XiaoxiaoZhuochong
             {
                 string exe = FindServer();
                 string model = FindModel();
-                if (exe.Length == 0) { err = "找不到 runtime\\llama\\llama-server.exe，本地模型还没装好。"; return false; }
-                if (model.Length == 0) { err = "models 目录里没有 .gguf 模型文件。"; return false; }
+                if (exe.Length == 0) { err = "找不到 runtime\\llama\\llama-server.exe，对话组件还没装好。"; return false; }
+                if (model.Length == 0) { err = "models 目录里没有可用的对话文件。"; return false; }
 
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = exe;
@@ -109,7 +109,7 @@ namespace XiaoxiaoZhuochong
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
 
                 proc = Process.Start(psi);
-                if (proc == null) { err = "模型进程没能启动。"; return false; }
+                if (proc == null) { err = "对话组件没能启动。"; return false; }
 
                 // 9B 首次加载要读 5.7GB，冷启动 30~90 秒都正常；最多等 150 秒
                 DateTime until = DateTime.Now.AddSeconds(150);
@@ -117,7 +117,7 @@ namespace XiaoxiaoZhuochong
                 {
                     if (proc.HasExited)
                     {
-                        err = "模型进程退出了（退出码 " + proc.ExitCode + "），多半是显存/内存不够。";
+                        err = "对话组件退出了（退出码 " + proc.ExitCode + "），多半是显存/内存不够。";
                         Log("ai server exit code=" + proc.ExitCode);
                         proc = null;
                         return false;
@@ -125,12 +125,12 @@ namespace XiaoxiaoZhuochong
                     if (Healthy()) { Log("ai server up pid=" + proc.Id); return true; }
                     Thread.Sleep(1000);
                 }
-                err = "模型启动超时（150 秒）。可以先用任务管理器看看 llama-server 是否卡在加载。";
+                err = "对话组件启动超时（150 秒）。可以先用任务管理器看看 llama-server 是否卡在加载。";
                 return false;
             }
             catch (Exception ex)
             {
-                err = "启动本地模型失败：" + ex.Message;
+                err = "启动本地对话组件失败：" + ex.Message;
                 Log("ai start fail " + ex.Message);
                 return false;
             }

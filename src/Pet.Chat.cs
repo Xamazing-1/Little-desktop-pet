@@ -1,7 +1,7 @@
-// 小小桌宠 · 对话面板（本地 Qwen3.5-9B）
+// 小小桌宠 · 对话面板（本地对话组件）
 // 面板用的是一张画好的蕾丝对话框（assets\ui\dialog_panel.png），贴在角色下端。
 // v1.1.1：面板收成一条"输入条"——回答改到头顶的语音气泡里，面板里只留一个居中的大号输入框。
-// 模型由 AiEngine 拉起的 llama-server 提供，OpenAI 兼容接口，流式收字、整段上气泡。
+// 对话由 AiEngine 拉起的 llama-server 提供，OpenAI 兼容接口，流式收字、整段上气泡。
 
 using System;
 using System.Collections.Generic;
@@ -41,13 +41,30 @@ namespace XiaoxiaoZhuochong
             try
             {
                 string p = Path.Combine(AppDir, "assets", "ui", "dialog_panel.png");
-                if (!File.Exists(p)) return null;
+                byte[] embedded = ResourceBundle.ReadAllBytes("ui/dialog_panel.png");
+                if (embedded == null && !File.Exists(p)) return null;
                 BitmapImage b = new BitmapImage();
                 b.BeginInit();
                 b.CacheOption = BitmapCacheOption.OnLoad;
-                b.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-                b.UriSource = new Uri(p, UriKind.Absolute);
-                b.EndInit();
+                if (embedded == null) b.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                MemoryStream ms = null;
+                try
+                {
+                    if (embedded != null)
+                    {
+                        ms = new MemoryStream(embedded);
+                        b.StreamSource = ms;
+                    }
+                    else
+                    {
+                        b.UriSource = new Uri(p, UriKind.Absolute);
+                    }
+                    b.EndInit();
+                }
+                finally
+                {
+                    if (ms != null) ms.Dispose();
+                }
                 b.Freeze();
                 return b;
             }
@@ -242,7 +259,7 @@ namespace XiaoxiaoZhuochong
             if (text.Length > ChatLogic.MaxUserChars) text = text.Substring(0, ChatLogic.MaxUserChars);
 
             chatInput.Clear();
-            // 初次设定 / 改名字 / 改称呼 / 改人设：这一句只填档案，不送模型
+            // 初次设定 / 改名字 / 改称呼 / 改人设：这一句只填档案，不送对话
             if (HandleProfileInput(text))
             {
                 chatHint.Visibility = Visibility.Visible;
@@ -250,16 +267,40 @@ namespace XiaoxiaoZhuochong
                 return;
             }
 
-            // 明显的外部知识 / 代码 / 文案请求：不送模型，直接用她自己的话挡回去，保证不跑题
-            if (ChatPersona.IsOffTopicRequest(text))
+            // 她上一句在提问的话，这一句优先当作回答来学；学完再正常闲聊。
+            string learnedContext = "";
+            bool answeredPending = false;
+            if (profile != null && !string.IsNullOrEmpty(profile.PendingQuestion))
             {
-                string off = ChatPersona.OffTopicReply(profile);
+                if (AskLogic.IsUsableAnswer(text)
+                    && AskLogic.LooksLikeAnswer(profile.PendingQuestion, profile.PendingQuestionTopic, text))
+                {
+                    learnedContext = AskLearningConsumeAnswer(text);
+                    answeredPending = true;
+                }
+                else
+                {
+                    string q = profile.PendingQuestion;
+                    ClearPendingQuestion();
+                    learnedContext = "你刚才问过「" + ChatPersona.Clean(q, 60)
+                        + "」，但对方这次没有接这个话茬；别再追问，顺着对方的新话题聊。";
+                }
+            }
+
+            // 明显的外部知识 / 代码 / 文案请求：先问她不懂的地方，不装懂；
+            // 用户下一句回答会走上面的 AskLearningConsumeAnswer。
+            if (!answeredPending && ChatPersona.IsOffTopicRequest(text))
+            {
+                string ask = ChatPersona.AskUnknownReply(profile);
                 chatHistory.Add(new ChatTurn("user", text));
                 AppendHistory(chatHistory[chatHistory.Count - 1]);
-                chatHistory.Add(new ChatTurn("assistant", off));
+                chatHistory.Add(new ChatTurn("assistant", ask));
                 AppendHistory(chatHistory[chatHistory.Count - 1]);
                 RewriteHistory();
-                Say(off, 10.0);
+                SetPendingQuestion(ask, text);
+                profile.TurnsSinceMemory++;
+                SaveProfile();
+                Say(ask, 12.0);
                 chatHint.Visibility = Visibility.Visible;
                 try { chatInput.Focus(); Keyboard.Focus(chatInput); } catch { }
                 return;
@@ -277,13 +318,13 @@ namespace XiaoxiaoZhuochong
             profile.TurnsSinceMemory++;
             SaveProfile();
             lastMove = now;
-            Thread t = new Thread(new ThreadStart(ChatWorker));
+            Thread t = new Thread(delegate () { ChatWorker(learnedContext); });
             t.IsBackground = true;
             t.Name = "pet-ai";
             t.Start();
         }
 
-        private void ChatWorker()
+        private void ChatWorker(string learnedContext)
         {
             string err;
             if (!AiEngine.EnsureStarted(out err))
@@ -308,12 +349,24 @@ namespace XiaoxiaoZhuochong
             string l2Details = BuildMemoryDetails(user, memSnap);
             string system = ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, memSnap,
                 LoadCoreCard(), LoadMemorySummary(), l2Details);
+            if (!string.IsNullOrEmpty(learnedContext))
+            {
+                Log("ask learned context chars=" + learnedContext.Length);
+                system += "\n" + learnedContext;
+            }
             // 本地聊天提到抖音/朋友时，把最近的私信记忆接进来；不相关就不占上下文。
             string douyinContext = DouyinBuildLocalContext(user);
             if (douyinContext.Length > 0)
             {
                 Log("douyin local context chars=" + douyinContext.Length);
                 system += "\n" + douyinContext;
+            }
+            // 抖音视频学习笔记：只有这句话提到视频/相关话题时才带，平时不占上下文。
+            string videoContext = VideoLearningBuildContext(user);
+            if (videoContext.Length > 0)
+            {
+                Log("video learn local context chars=" + videoContext.Length);
+                system += "\n" + videoContext;
             }
             string json = ChatLogic.BuildRequestJson("local", system, history, user,
                 ChatLogic.ReplyTokenBudget(user));
@@ -350,6 +403,18 @@ namespace XiaoxiaoZhuochong
                 string shown = ChatLogic.Shorten(done, 72);
                 shown = ChatPersona.GuardReply(shown, profile);
                 if (shown.Length == 0) { FinishChat("（这次没想出什么…）", false); return; }
+
+                // 她如果是在问“这个我不懂/没听明白”，把标记去掉再显示，并记住这个问题。
+                bool marked = AskLogic.HasMarker(shown);
+                string askQuestion = AskLogic.ExtractQuestion(shown);
+                if (marked) shown = AskLogic.QuestionDisplay(shown);
+                if (askQuestion.Length > 0)
+                {
+                    if (shown.Length == 0) shown = askQuestion;
+                    SetPendingQuestion(askQuestion, user);
+                    Log("ask model question=" + askQuestion);
+                }
+
                 chatHistory.Add(new ChatTurn("assistant", shown));
                 AppendHistory(chatHistory[chatHistory.Count - 1]);
                 RewriteHistory();
@@ -368,11 +433,11 @@ namespace XiaoxiaoZhuochong
                         {
                             string body2 = sr.ReadToEnd();
                             string m = ChatLogic.ErrorMessage(body2);
-                            msg = "模型报错了（" + (int)er.StatusCode + "）：" + (m.Length > 0 ? m : "服务端没有说明");
+                            msg = "我这边出了点问题（" + (int)er.StatusCode + "）：" + (m.Length > 0 ? m : "服务端没有说明");
                         }
                     }
-                    else if (wex.Status == WebExceptionStatus.ConnectFailure) msg = "连不上本地模型服务，可能刚被关掉了，再试一次。";
-                    else if (wex.Status == WebExceptionStatus.Timeout) msg = "模型想太久了（超时），换个短一点的问题试试。";
+                    else if (wex.Status == WebExceptionStatus.ConnectFailure) msg = "我这边没接上，可能刚被关掉了，再试一次。";
+                    else if (wex.Status == WebExceptionStatus.Timeout) msg = "我想太久了（超时），换个短一点的问题试试。";
                 }
                 catch { }
                 Log("ai err " + wex.Status + " " + wex.Message);

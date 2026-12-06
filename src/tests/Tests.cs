@@ -66,6 +66,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestSettings();
             TestLines();
             TestChat();
+            TestAskLogic();
             TestPersona();
             TestMemoryTiers();
             TestDouyinConfig();
@@ -371,6 +372,58 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("错误体不是 JSON 也不炸", "", ChatLogic.ErrorMessage("oops"));
         }
 
+        // ---------------------------------------------------------------- 不懂就问 / 问答学习
+        private static void TestAskLogic()
+        {
+            True("问句标记识别", AskLogic.HasMarker("【问】RAG 是什么？"), null);
+            Eq("问句标记去掉", "RAG 是什么？", AskLogic.StripMarker("【问】RAG 是什么？"));
+            Eq("问句标记去重", "RAG 是什么？", AskLogic.StripMarker("【问】（问）RAG 是什么？"));
+            Eq("句中标记取后半句", "是最近发生的什么事吗？",
+                AskLogic.ExtractQuestion("害，这个词听着怪怪的？【问】是最近发生的什么事吗？"));
+            Eq("句中标记去掉", "害，这个词听着怪怪的？是最近发生的什么事吗？",
+                AskLogic.StripMarker("害，这个词听着怪怪的？【问】是最近发生的什么事吗？"));
+            Eq("只学第一句问题", "你能用自己的话讲讲吗？",
+                AskLogic.ExtractQuestion("害，你突然问这个干嘛呀？【问】你能用自己的话讲讲吗？\n我琢磨琢磨，感觉像是某种规矩。"));
+            Eq("显示只留语气词加问题", "害，你突然问这个干嘛呀？你能用自己的话讲讲吗？",
+                AskLogic.QuestionDisplay("害，你突然问这个干嘛呀？【问】你能用自己的话讲讲吗？\n我琢磨琢磨，感觉像是某种规矩。"));
+            Eq("提取问句补问号", "这个词是什么意思？", AskLogic.ExtractQuestion("【问】这个词是什么意思"));
+            True("不懂+问号算提问", AskLogic.IsAskReply("这个我不懂，你能讲讲吗？"), null);
+            True("听不懂+句中问号算提问", AskLogic.IsAskReply("害，我听不懂这个词呀。是什么新的桌宠皮肤吗？"), null);
+            True("请求讲讲也算提问", AskLogic.IsAskReply("你能用自己的话给我讲讲吗？"), null);
+            Eq("无标记取问句", "是什么新的桌宠皮肤吗？",
+                AskLogic.ExtractQuestion("害，我听不懂这个词呀。是什么新的桌宠皮肤吗？你快给我讲讲。"));
+            Eq("无标记优先最后一句请求", "你能用自己的话给我讲讲大概是什么吗？",
+                AskLogic.ExtractQuestion("害，这词儿我怎么听不懂呀？你突然问这个，是想考考我吗？你能用自己的话给我讲讲大概是什么吗？"));
+            True("没概念+问号算提问", AskLogic.IsAskReply("这个词我没概念，是做什么的？"), null);
+            True("普通关心不算提问", !AskLogic.IsAskReply("你今天过得怎么样？"), null);
+            True("挡话题拉回自己不算提问", !AskLogic.IsAskReply("这个我不懂，我只想听你的事。你今天过得怎么样？"), null);
+            True("没有问号不算提问", !AskLogic.IsAskReply("这个我不懂"), null);
+            True("回答能学习", AskLogic.IsUsableAnswer("就是先检索资料，再让模型回答"), null);
+            True("不知道不学", !AskLogic.IsUsableAnswer("不知道"), null);
+            True("我不知道不学", !AskLogic.IsUsableAnswer("我不知道"), null);
+            True("我忘了不学", !AskLogic.IsUsableAnswer("我忘了"), null);
+            True("算了不学", !AskLogic.IsUsableAnswer("算了，不说了"), null);
+            True("反问不学", !AskLogic.IsUsableAnswer("你为什么问这个？"), null);
+            True("一个字的是可以学", AskLogic.IsUsableAnswer("是"), null);
+            True("解释性回答能接上问题", AskLogic.LooksLikeAnswer("什么是 RAG？", "", "就是先检索资料，再让模型回答"), null);
+            True("主动解释能接上问题", AskLogic.LooksLikeAnswer("Agent 是什么？", "", "能调用工具的程序"), null);
+            True("是不是问题能回答是", AskLogic.LooksLikeAnswer("RAG 是不是检索增强？", "", "是"), null);
+            True("答非所问不学", !AskLogic.LooksLikeAnswer("什么是 RAG？", "", "我今天加班到十点，好累"), null);
+            True("自己的近况不学", !AskLogic.LooksLikeAnswer("什么是 RAG？", "", "今天加班到十点"), null);
+            True("泛泛一个字不算学", !AskLogic.LooksLikeAnswer("什么是 RAG？", "", "是"), null);
+            string fact = AskLogic.BuildFact("RAG 是什么？", "就是先检索资料，再让模型回答", ChatPersona.MaxMemoryChars);
+            True("问答事实带问题", fact.Contains("RAG"), fact);
+            True("问答事实带回答", fact.Contains("先检索资料"), fact);
+            True("问答事实带主语", fact.StartsWith("对方回答过"), fact);
+            string ctx = AskLogic.BuildContext("RAG 是什么？", "先检索资料再回答");
+            True("刚学会上下文带问题", ctx.Contains("RAG"), ctx);
+            True("刚学会上下文带回答", ctx.Contains("先检索资料"), ctx);
+            string askPrompt = ChatLogic.SystemPrompt(new ChatProfile(), 2, 120, null);
+            True("人设要求不懂先问", askPrompt.Contains("【问】"), null);
+            True("人设允许问不懂的词", askPrompt.Contains("确实不懂"), null);
+        }
+
+
         // ---------------------------------------------------------------- 人设 / 记忆
         private static void TestPersona()
         {
@@ -643,11 +696,13 @@ namespace XiaoxiaoZhuochong.Tests
         {
             DouyinConfig c = new DouyinConfig();
             Eq("抖音默认自动回复开", true, c.AutoReply);
+            Eq("抖音默认视频学习开", true, c.VideoLearn);
             c.ReadLines(new string[]
             {
                 "# 注释",
                 "auto_send=0",
                 "auto_reply=1",
+                "video_learn=0",
                 "allow=阿蓝|阿枫",
                 "allow=阿蓝",
                 "allow=",
@@ -655,6 +710,7 @@ namespace XiaoxiaoZhuochong.Tests
             });
             Eq("抖音读 auto_send=0", false, c.AutoSend);
             Eq("抖音读 auto_reply=1", true, c.AutoReply);
+            Eq("抖音读 video_learn=0", false, c.VideoLearn);
             Eq("抖音白名单去重", 2, c.Allowed.Count);
             Eq("抖音白名单阿蓝", true, c.IsAllowed("阿蓝"));
             Eq("抖音白名单阿枫", true, c.IsAllowed(" 阿枫 "));
@@ -668,13 +724,16 @@ namespace XiaoxiaoZhuochong.Tests
 
             c.AutoSend = true;
             c.AutoReply = true;
+            c.VideoLearn = true;
             string[] lines = c.ToLines();
             True("抖音落盘带 auto_send", Array.IndexOf(lines, "auto_send=1") >= 0, string.Join("\n", lines));
             True("抖音落盘带 auto_reply", Array.IndexOf(lines, "auto_reply=1") >= 0, string.Join("\n", lines));
+            True("抖音落盘带 video_learn", Array.IndexOf(lines, "video_learn=1") >= 0, string.Join("\n", lines));
             DouyinConfig round = new DouyinConfig();
             round.ReadLines(lines);
             Eq("抖音落盘读回 auto_send", true, round.AutoSend);
             Eq("抖音落盘读回 auto_reply", true, round.AutoReply);
+            Eq("抖音落盘读回 video_learn", true, round.VideoLearn);
             Eq("抖音落盘读回数量", 2, round.Allowed.Count);
 
             string clean = DouyinConfig.Clean("  阿蓝\r\n阿枫|  ");
@@ -785,6 +844,8 @@ namespace XiaoxiaoZhuochong.Tests
             True("视频预览不误判图片", !VideoLogic.LooksLikeVideoPreview("哈哈哈 [图片]"), null);
             True("视频预览识别链接", VideoLogic.LooksLikeVideoPreview("看这个 https://www.douyin.com/video/123"), null);
             True("视频预览识别分享文案", VideoLogic.LooksLikeVideoPreview("分享了一个视频"), null);
+            True("视频预览识别分享卡片", VideoLogic.LooksLikeVideoPreview("[分享]"), null);
+            True("视频预览识别分享视频文案", VideoLogic.LooksLikeVideoPreview("分享视频：三分钟看懂 AI Agent"), null);
             Eq("视频 ID 从页面链接取", "7534679152504376595",
                 VideoLogic.SafeVideoId("https://www.douyin.com/video/7534679152504376595?x=1"));
             Eq("视频 ID 从 modal_id 取", "456",

@@ -14,6 +14,8 @@ namespace XiaoxiaoZhuochong
         private const string DouyinStartupGreeting = "我来刷抖音啦";
         private readonly HashSet<string> douyinStartupUnread =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> douyinStartupVideoPreviews =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private async void DouyinStartupAsync()
         {
@@ -28,14 +30,25 @@ namespace XiaoxiaoZhuochong
                 {
                     Log("douyin startup not ready, skip greeting");
                 }
+                else if (System.IO.File.Exists(System.IO.Path.Combine(AppDir, "no_greeting.flag")))
+                {
+                    Log("douyin startup greeting skipped by no_greeting.flag");
+                }
                 else if (DouyinCfg.AutoSend && DouyinCfg.Allowed.Count > 0)
                 {
                     // 先把未读标记抓下来。下面发问候会逐个打开会话，抖音会把对应会话标成已读；
                     // 不先抓，监听器启动后就看不到这些未读了。
-                    if (DouyinCfg.AutoReply) await DouyinCaptureStartupUnreadAsync();
+                    if (DouyinCfg.AutoReply || DouyinCfg.VideoLearn) await DouyinCaptureStartupUnreadAsync();
                     for (int i = 0; i < DouyinCfg.Allowed.Count; i++)
                     {
                         string name = DouyinCfg.Allowed[i];
+                        if (douyinStartupVideoPreviews.Contains(name))
+                        {
+                            // 最新一条如果是视频卡片，别用问候把它顶成文字预览，
+                            // 否则启动后的轮询会认不出这条视频。
+                            Log("douyin startup greeting skipped, latest is video: " + name);
+                            continue;
+                        }
                         bool ok = await DouyinSendAsync(name, DouyinStartupGreeting, false);
                         Log("douyin startup greeting " + name + " ok=" + ok);
                         await Task.Delay(800);
@@ -53,7 +66,7 @@ namespace XiaoxiaoZhuochong
             }
             finally
             {
-                if (DouyinCfg.AutoReply) StartDouyinMonitor(false, true);
+                if (DouyinCfg.AutoReply || DouyinCfg.VideoLearn) StartDouyinMonitor(true, true);
             }
         }
 
@@ -74,8 +87,11 @@ namespace XiaoxiaoZhuochong
                 {
                     DouyinConversation it = list[i];
                     if (it.Unread && DouyinCfg.IsAllowed(it.Name)) douyinStartupUnread.Add(it.Name);
+                    if (DouyinCfg.IsAllowed(it.Name) && VideoLogic.LooksLikeVideoPreview(it.Preview))
+                        douyinStartupVideoPreviews.Add(it.Name);
                 }
-                Log("douyin startup unread captured=" + douyinStartupUnread.Count);
+                Log("douyin startup unread captured=" + douyinStartupUnread.Count
+                    + " videoPreviews=" + douyinStartupVideoPreviews.Count);
             }
             catch (Exception ex)
             {

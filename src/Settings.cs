@@ -1,4 +1,4 @@
-﻿// 小小桌宠 · 桌面宠物主程序
+// 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
 
@@ -29,7 +29,14 @@ namespace XiaoxiaoZhuochong
         public bool Autostart = false;
         public double Affection = 60.0;      // 好感度 0~200，初始 60
         public bool ChatPanel = false;       // 启动时是否把对话面板一起摆出来（默认藏着，右键唤出）
-        public string AiModel = "";          // 指定 models\ 下的 gguf 文件名；空 = 优先 Qwen3.5
+        public string AiModel = "";          // 指定 models\ 下的 gguf 文件名；空 = 自动选择
+
+        // 本地画面组件：和对话组件分开跑，文件放 models\vision\。
+        public bool VisionEnabled = true;
+        public string VisionModel = "";      // 画面组件文件名；空 = models\vision 下第一个非 mmproj 的 gguf
+        public string VisionMmproj = "";     // mmproj 文件名；空 = 第一个 mmproj*.gguf
+        public int VisionGpuLayers = 0;      // 默认 0 = CPU，避免和对话组件抢显存
+        public int VisionMaxFrames = 2;      // 每条视频最多看几张关键帧
 
         public static Settings Load(string path)
         {
@@ -72,6 +79,11 @@ namespace XiaoxiaoZhuochong
                         case "affection": s.Affection = double.Parse(v, CultureInfo.InvariantCulture); break;
                         case "chat_panel": s.ChatPanel = v == "1"; break;
                         case "ai_model": s.AiModel = v; break;
+                        case "vision": s.VisionEnabled = v != "0"; break;
+                        case "vision_model": s.VisionModel = v; break;
+                        case "vision_mmproj": s.VisionMmproj = v; break;
+                        case "vision_gpu_layers": s.VisionGpuLayers = int.Parse(v, CultureInfo.InvariantCulture); break;
+                        case "vision_max_frames": s.VisionMaxFrames = int.Parse(v, CultureInfo.InvariantCulture); break;
                     }
                 }
                 catch { }
@@ -115,9 +127,18 @@ namespace XiaoxiaoZhuochong
                 "affection=" + Affection.ToString("0.#", CultureInfo.InvariantCulture),
                 "",
                 "[ai]",
-                "# 本地 Qwen3.5-9B（llama.cpp）。模型放 exe 同级的 models\\ 下。",
+                "# 本地对话组件。文件放 exe 同级的 models\\ 下。",
                 "chat_panel=" + (ChatPanel ? "1" : "0"),
                 "ai_model=" + AiModel,
+                "",
+                "[vision]",
+                "# 本地画面组件。文件放 exe 同级的 models\\vision\\ 下。",
+                "# 没有画面组件时会自动跳过视觉，文字/OCR/ASR 回复仍然可用。",
+                "vision=" + (VisionEnabled ? "1" : "0"),
+                "vision_model=" + VisionModel,
+                "vision_mmproj=" + VisionMmproj,
+                "vision_gpu_layers=" + VisionGpuLayers,
+                "vision_max_frames=" + VisionMaxFrames,
             };
             try { File.WriteAllLines(path, lines); } catch { }
         }

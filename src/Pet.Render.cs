@@ -53,17 +53,28 @@ namespace XiaoxiaoZhuochong
         private static BitmapImage DecodeFrame(string name, int decodeW)
         {
             string path = Path.Combine(FrameDir, name + ".png");
-            if (!File.Exists(path)) return null;
+            byte[] embedded = ResourceBundle.ReadAllBytes("body_v1/" + name + ".png");
+            if (embedded == null && !File.Exists(path)) return null;
             // 解码失败可能只是文件被杀软/同步盘短暂占用：退避 60ms 再试一次，仍失败才算真失败
             for (int attempt = 0; attempt < 2; attempt++)
             {
+                MemoryStream ms = null;
                 try
                 {
                     BitmapImage bmp = new BitmapImage();
                     bmp.BeginInit();
-                    bmp.UriSource = new Uri(path);
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    if (embedded == null) bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
                     if (decodeW < 896) bmp.DecodePixelWidth = decodeW;
+                    if (embedded != null)
+                    {
+                        ms = new MemoryStream(embedded);
+                        bmp.StreamSource = ms;
+                    }
+                    else
+                    {
+                        bmp.UriSource = new Uri(path);
+                    }
                     bmp.EndInit();
                     bmp.Freeze();       // 冻结后可跨线程使用，后台线程建好、UI 线程直接用
                     return bmp;
@@ -72,6 +83,10 @@ namespace XiaoxiaoZhuochong
                 {
                     if (attempt == 0) { Thread.Sleep(60); continue; }
                     Log("decode fail " + name + ": " + ex.GetType().Name + " " + ex.Message);
+                }
+                finally
+                {
+                    if (ms != null) ms.Dispose();
                 }
             }
             return null;
@@ -94,7 +109,7 @@ namespace XiaoxiaoZhuochong
             Log("frames sync=" + frames.Count + " ms=" + clock.ElapsedMilliseconds);
             if (!frames.ContainsKey("idle"))
             {
-                throw new FileNotFoundException("找不到角色素材，请确认 assets\\body_v1\\idle.png 存在。", "idle.png");
+                throw new FileNotFoundException("找不到角色素材：内置资源包读取失败，且 assets\\body_v1\\idle.png 不存在。", "idle.png");
             }
             BitmapImage idleImg = frames["idle"];
             if (idleImg.PixelHeight > 0)
@@ -104,24 +119,25 @@ namespace XiaoxiaoZhuochong
 
             // 每帧的可见区域（归一化到整块画布），用来算摸头/捏脸热区
             string boxPath = Path.Combine(FrameDir, "frames.txt");
-            if (File.Exists(boxPath))
+            string boxText = ResourceBundle.ReadAllText("body_v1/frames.txt");
+            string[] boxLines = boxText != null
+                ? boxText.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                : (File.Exists(boxPath) ? ReadAllLinesRetry(boxPath) : new string[0]);
+            for (int lineIndex = 0; lineIndex < boxLines.Length; lineIndex++)
             {
-                foreach (string raw in ReadAllLinesRetry(boxPath))
+                string line = boxLines[lineIndex].Trim();
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                string[] parts = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 5) continue;
+                try
                 {
-                    string line = raw.Trim();
-                    if (line.Length == 0 || line.StartsWith("#")) continue;
-                    string[] parts = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length < 5) continue;
-                    try
-                    {
-                        frameBox[parts[0]] = new Rect(
-                            double.Parse(parts[1], CultureInfo.InvariantCulture),
-                            double.Parse(parts[2], CultureInfo.InvariantCulture),
-                            double.Parse(parts[3], CultureInfo.InvariantCulture) - double.Parse(parts[1], CultureInfo.InvariantCulture),
-                            double.Parse(parts[4], CultureInfo.InvariantCulture) - double.Parse(parts[2], CultureInfo.InvariantCulture));
-                    }
-                    catch { }
+                    frameBox[parts[0]] = new Rect(
+                        double.Parse(parts[1], CultureInfo.InvariantCulture),
+                        double.Parse(parts[2], CultureInfo.InvariantCulture),
+                        double.Parse(parts[3], CultureInfo.InvariantCulture) - double.Parse(parts[1], CultureInfo.InvariantCulture),
+                        double.Parse(parts[4], CultureInfo.InvariantCulture) - double.Parse(parts[2], CultureInfo.InvariantCulture));
                 }
+                catch { }
             }
 
             Log("decodeW=" + decodeW + " sync=" + frames.Count + " px=" + idleImg.PixelWidth + "x" + idleImg.PixelHeight + " ms=" + clock.ElapsedMilliseconds);
@@ -137,8 +153,10 @@ namespace XiaoxiaoZhuochong
             System.Threading.Tasks.Task.Run(delegate
             {
                 BitmapImage[] imgs = new BitmapImage[names.Length];
-                // 后台同样并行：55 张各自独立解码，4 核上约 120ms 全部就绪
-                System.Threading.Tasks.Parallel.For(0, names.Length, i =>
+                // 后台同样并行，但最多 4 路：55 张同时解码会在 8 核以上机器上堆出很高的瞬时内存。
+                System.Threading.Tasks.ParallelOptions po = new System.Threading.Tasks.ParallelOptions();
+                po.MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount));
+                System.Threading.Tasks.Parallel.For(0, names.Length, po, i =>
                 {
                     if (already.Contains(names[i])) return;
                     // 走路 27 帧 + 抱狐狸 12 帧合计约 40MB 解码内存，平时用不到：
@@ -170,14 +188,36 @@ namespace XiaoxiaoZhuochong
         private void LoadPuff()
         {
             string path = Path.Combine(AppDir, "assets", "fx", "puff.png");
-            if (!File.Exists(path)) return;
-            BitmapImage b = new BitmapImage();
-            b.BeginInit();
-            b.UriSource = new Uri(path);
-            b.CacheOption = BitmapCacheOption.OnLoad;
-            b.EndInit();
-            b.Freeze();
-            puff = b;
+            byte[] embedded = ResourceBundle.ReadAllBytes("fx/puff.png");
+            if (embedded == null && !File.Exists(path)) return;
+            MemoryStream ms = null;
+            try
+            {
+                BitmapImage b = new BitmapImage();
+                b.BeginInit();
+                b.CacheOption = BitmapCacheOption.OnLoad;
+                if (embedded == null) b.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                if (embedded != null)
+                {
+                    ms = new MemoryStream(embedded);
+                    b.StreamSource = ms;
+                }
+                else
+                {
+                    b.UriSource = new Uri(path);
+                }
+                b.EndInit();
+                b.Freeze();
+                puff = b;
+            }
+            catch (Exception ex)
+            {
+                Log("puff fail " + ex.Message);
+            }
+            finally
+            {
+                if (ms != null) ms.Dispose();
+            }
         }
 
         // 说话用的可爱字体：优先用随素材带的站酷快乐体（assets\fonts\zcool_kuaile.ttf），
@@ -186,10 +226,11 @@ namespace XiaoxiaoZhuochong
         {
             try
             {
-                string dir = Path.Combine(AppDir, "assets", "fonts");
-                string file = Path.Combine(dir, "zcool_kuaile.ttf");
-                if (File.Exists(file))
+                string file = Path.Combine(AppDir, "assets", "fonts", "zcool_kuaile.ttf");
+                if (!File.Exists(file)) file = ResourceBundle.ExtractToCache("fonts/zcool_kuaile.ttf");
+                if (!string.IsNullOrEmpty(file) && File.Exists(file))
                 {
+                    string dir = Path.GetDirectoryName(file);
                     FontFamily ff = new FontFamily(new Uri(dir + Path.DirectorySeparatorChar), "./#ZCOOL KuaiLe");
                     Typeface tf = new Typeface(ff, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
                     GlyphTypeface gt;
@@ -295,7 +336,9 @@ namespace XiaoxiaoZhuochong
             System.Threading.Tasks.Task.Run(delegate
             {
                 BitmapImage[] imgs = new BitmapImage[want.Length];
-                System.Threading.Tasks.Parallel.For(0, want.Length, i => { imgs[i] = DecodeFrame(want[i], decodeW); });
+                System.Threading.Tasks.ParallelOptions po = new System.Threading.Tasks.ParallelOptions();
+                po.MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount));
+                System.Threading.Tasks.Parallel.For(0, want.Length, po, i => { imgs[i] = DecodeFrame(want[i], decodeW); });
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     for (int i = 0; i < want.Length; i++)
