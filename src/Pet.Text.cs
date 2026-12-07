@@ -97,10 +97,60 @@ namespace XiaoxiaoZhuochong
             }
         }
 
+        /// <summary>偶尔从 active 长期记忆里挑一条，主动提一个具体的小要求；不打断吃饭、学习和对话。</summary>
+        private bool TrySayMemoryRequest(bool force)
+        {
+            if (!force && now < nextMemoryRequest) return false;
+            if (force)
+            {
+                lastMemoryRequest = "";
+                lastMemoryRequestMemory = "";
+            }
+            // 不是每次空闲都提要求，避免像催债。
+            if (!force && rnd.NextDouble() > 0.55)
+            {
+                nextMemoryRequest = now.AddMinutes(2 + rnd.Next(3));
+                return false;
+            }
+
+            ChatMemory[] snap = MemorySnapshot();
+            if (snap == null || snap.Length == 0)
+            {
+                nextMemoryRequest = now.AddMinutes(3 + rnd.Next(3));
+                return false;
+            }
+
+            int tries = Math.Min(6, snap.Length);
+            for (int i = 0; i < tries; i++)
+            {
+                ChatMemory m = snap[rnd.Next(snap.Length)];
+                if (m == null || m.Tier == ChatPersona.TierForgotten || string.IsNullOrEmpty(m.Text)) continue;
+                if (string.Equals(m.Text, lastMemoryRequestMemory, StringComparison.Ordinal)) continue;
+                string request = ChatPersona.BuildProactiveRequest(m.Text, rnd.Next(3));
+                if (request.Length == 0 || request == lastMemoryRequest) continue;
+                lastMemoryRequest = request;
+                lastMemoryRequestMemory = m.Text;
+                nextMemoryRequest = now.AddMinutes(8 + rnd.Next(5));
+                Say(ChatLogic.Shorten(request, 64), 7.5);
+                Log("proactive request chars=" + request.Length + " force=" + force);
+                return true;
+            }
+
+            nextMemoryRequest = now.AddMinutes(3 + rnd.Next(3));
+            return false;
+        }
+
+        private void SayMemoryRequestNow()
+        {
+            if (TrySayMemoryRequest(true)) return;
+            Say("我还没记住什么能提要求的事，多陪我说说话吧。", 6.0);
+        }
+
         private void UpdateChatter()
         {
             if (!cfg.Chatter) return;
             if (IsChatOpen()) return;   // 正在对话就专注听，不自己插话
+            if (autoDouyinBusy) return;  // 自己刷视频时不抢着说气泡台词
             if (now < nextChatter) return;
             double interval = cfg.ChatterInterval * (0.78 + rnd.NextDouble() * 0.5) * AffChatterScale() * 1.9;
             nextChatter = now.AddSeconds(Math.Max(35.0, interval));
@@ -111,6 +161,8 @@ namespace XiaoxiaoZhuochong
             if (state == St.Crying || state == St.AskHug || state == St.Hug) return;
             if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return;
             if (state == St.Toy) return;   // 正忙着抱玩偶，别插嘴
+
+            if (state == St.Idle && HungerNow() <= 68 && TrySayMemoryRequest(false)) return;
 
             string[] pool;
             if (state == St.Study)

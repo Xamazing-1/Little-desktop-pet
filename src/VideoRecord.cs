@@ -20,17 +20,20 @@ namespace XiaoxiaoZhuochong
 {
     internal sealed partial class PetWindow
     {
-        private async Task<VideoPageInfo> DouyinRecordVideoAsync(string pageUrl, string id, string dir)
+        private async Task<VideoPageInfo> DouyinRecordVideoAsync(string pageUrl, string id, string dir,
+            bool silent = false, int maxSeconds = 95)
         {
-            return await DouyinRecordVideoCoreAsync(pageUrl, id, dir, false);
+            return await DouyinRecordVideoCoreAsync(pageUrl, id, dir, false, silent, maxSeconds);
         }
 
-        private async Task<VideoPageInfo> DouyinRecordCurrentVideoAsync(string id, string dir)
+        private async Task<VideoPageInfo> DouyinRecordCurrentVideoAsync(string id, string dir,
+            bool silent = false, int maxSeconds = 95)
         {
-            return await DouyinRecordVideoCoreAsync("", id, dir, true);
+            return await DouyinRecordVideoCoreAsync("", id, dir, true, silent, maxSeconds);
         }
 
-        private async Task<VideoPageInfo> DouyinRecordVideoCoreAsync(string pageUrl, string id, string dir, bool reuse)
+        private async Task<VideoPageInfo> DouyinRecordVideoCoreAsync(string pageUrl, string id, string dir,
+            bool reuse, bool silent, int maxSeconds)
         {
             if (reuse && (douyinMonitorWeb == null || douyinMonitorWeb.CoreWebView2 == null)) return null;
             if (!reuse && string.IsNullOrEmpty(pageUrl)) return null;
@@ -128,28 +131,31 @@ namespace XiaoxiaoZhuochong
                 catch { }
                 await Task.Delay(400);
 
-                try
+                if (!silent)
                 {
-                    audio = new WasapiLoopbackCapture();
-                    audioWriter = new WaveFileWriter(rawWav, audio.WaveFormat);
-                    audio.DataAvailable += delegate(object s, WaveInEventArgs e)
+                    try
                     {
-                        lock (audioLock)
+                        audio = new WasapiLoopbackCapture();
+                        audioWriter = new WaveFileWriter(rawWav, audio.WaveFormat);
+                        audio.DataAvailable += delegate(object s, WaveInEventArgs e)
                         {
-                            if (audioStopped || audioWriter == null) return;
-                            try { audioWriter.Write(e.Buffer, 0, e.BytesRecorded); } catch { }
-                        }
-                    };
-                    audio.StartRecording();
-                    Log("douyin video record audio on " + audio.WaveFormat);
-                }
-                catch (Exception ex)
-                {
-                    Log("douyin video record audio fail " + ex.Message);
-                    try { if (audio != null) audio.Dispose(); } catch { }
-                    try { if (audioWriter != null) audioWriter.Dispose(); } catch { }
-                    audio = null;
-                    audioWriter = null;
+                            lock (audioLock)
+                            {
+                                if (audioStopped || audioWriter == null) return;
+                                try { audioWriter.Write(e.Buffer, 0, e.BytesRecorded); } catch { }
+                            }
+                        };
+                        audio.StartRecording();
+                        Log("douyin video record audio on " + audio.WaveFormat);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log("douyin video record audio fail " + ex.Message);
+                        try { if (audio != null) audio.Dispose(); } catch { }
+                        try { if (audioWriter != null) audioWriter.Dispose(); } catch { }
+                        audio = null;
+                        audioWriter = null;
+                    }
                 }
 
                 // 播放器铺满窗口，去掉页面其余部分，录屏里只留视频画面。
@@ -192,6 +198,11 @@ namespace XiaoxiaoZhuochong
                             return 'ok';
                         }catch(e){return '';}
                     })()";
+                if (silent)
+                {
+                    // 自己刷推荐页时静音观看，不突然外放；没有音频轨，后面只能靠画面/OCR。
+                    prep = prep.Replace("v.muted=false", "v.muted=true").Replace("v.volume=1", "v.volume=0");
+                }
                 await DouyinEvalUserGestureAsync(web, prep);
                 await Task.Delay(300);
                 Log("douyin video prep done reuse=" + reuse + " modal=" + (reuse ? "yes" : "no"));
@@ -201,7 +212,8 @@ namespace XiaoxiaoZhuochong
                 Stopwatch sw = Stopwatch.StartNew();
                 int idx = 0;
                 double lastT = 0;
-                while (sw.ElapsedMilliseconds < 95000 && idx < 400)
+                int hardLimitMs = Math.Max(5000, maxSeconds) * 1000;
+                while (sw.ElapsedMilliseconds < hardLimitMs && idx < 400)
                 {
                     string state = await DouyinEvalWebAsync(web, @"(function(){
                         try{

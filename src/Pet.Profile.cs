@@ -1,8 +1,8 @@
-// 小小桌宠 · 对话档案、记忆分层与清理（v1.3.0）
+// 小小桌宠 · 对话档案、记忆分层、性格成长与清理（v1.6.2）
 // L0 核心卡（core.md）、L1 缩略版（memory\summary.md）、L2 主题档案（memory\full\*.md）；
 // 旧的 memory.txt 继续负责梯度、遗忘和“最近记得什么”，L1/L2 从它派生，不另造一份真相。
 // 档案/记忆/聊天记录都放在 exe 同级的 data\ 下：
-//   data\profile.ini        名字、对使用者的称呼、人设、是否完成初次设定、记忆计数
+//   data\profile.ini        名字、对使用者的称呼、基础人设、性格成长、是否完成初次设定、记忆/成长计数
 //   data\core.md            L0 核心卡，每轮注入
 //   data\memory.txt         每 10 轮提取一次的长期记忆（最近提到 / 第一次 / 进入本级 / 梯度 / 次数 / 正文）
 //   data\memory\summary.md  L1 缩略版，自动从 active 记忆生成
@@ -30,6 +30,9 @@ namespace XiaoxiaoZhuochong
         private string memoryDir, summaryPath, fullDir;
         private bool dataReady;
         private bool memoryBusy;
+        private bool personaBusy;
+        private volatile int personaVersion;
+        private readonly object profileGate = new object();
         private bool onboarding;
         private int onboardStep = -1;
         private string editField;          // "name" / "user" / "persona"
@@ -81,6 +84,12 @@ namespace XiaoxiaoZhuochong
                 if (k == "pet_name") profile.PetName = ChatPersona.SafePetName(v);
                 else if (k == "user_name") profile.UserName = ChatPersona.Clean(v, 16);
                 else if (k == "persona") profile.Persona = ChatPersona.Clean(v, 120);
+                else if (k == "persona_growth") profile.PersonaGrowth = ChatPersona.SafePersonaGrowth(v);
+                else if (k == "turns_since_persona")
+                {
+                    int n;
+                    if (int.TryParse(v, out n)) profile.TurnsSincePersona = Math.Max(0, n);
+                }
                 else if (k == "onboarded") profile.Onboarded = v == "1";
                 else if (k == "turns_since_memory")
                 {
@@ -113,27 +122,32 @@ namespace XiaoxiaoZhuochong
         private void SaveProfile()
         {
             if (!dataReady) return;
-            try
+            lock (profileGate)
             {
-                string[] lines = new string[]
+                try
                 {
-                    "# 小小桌宠 · 对话档案（可直接编辑，重启生效）",
-                    "[profile]",
-                    "pet_name=" + ChatPersona.SafePetName(profile.PetName),
-                    "user_name=" + ChatPersona.Clean(profile.UserName, 16),
-                    "persona=" + ChatPersona.Clean(profile.Persona, 120),
-                    "onboarded=" + (profile.Onboarded ? "1" : "0"),
-                    "turns_since_memory=" + profile.TurnsSinceMemory,
-                    "pending_question=" + ChatPersona.Clean(profile.PendingQuestion, 80),
-                    "pending_question_topic=" + ChatPersona.Clean(profile.PendingQuestionTopic, 80),
-                    "pending_question_time=" + profile.PendingQuestionTime,
-                };
-                string tmp = profilePath + ".tmp";
-                File.WriteAllLines(tmp, lines, new UTF8Encoding(false));
-                if (File.Exists(profilePath)) File.Delete(profilePath);
-                File.Move(tmp, profilePath);
+                    string[] lines = new string[]
+                    {
+                        "# 小小桌宠 · 对话档案（可直接编辑，重启生效）",
+                        "[profile]",
+                        "pet_name=" + ChatPersona.SafePetName(profile.PetName),
+                        "user_name=" + ChatPersona.Clean(profile.UserName, 16),
+                        "persona=" + ChatPersona.Clean(profile.Persona, 120),
+                        "persona_growth=" + ChatPersona.SafePersonaGrowth(profile.PersonaGrowth),
+                        "turns_since_persona=" + profile.TurnsSincePersona,
+                        "onboarded=" + (profile.Onboarded ? "1" : "0"),
+                        "turns_since_memory=" + profile.TurnsSinceMemory,
+                        "pending_question=" + ChatPersona.Clean(profile.PendingQuestion, 80),
+                        "pending_question_topic=" + ChatPersona.Clean(profile.PendingQuestionTopic, 80),
+                        "pending_question_time=" + profile.PendingQuestionTime,
+                    };
+                    string tmp = profilePath + ".tmp";
+                    File.WriteAllLines(tmp, lines, new UTF8Encoding(false));
+                    if (File.Exists(profilePath)) File.Delete(profilePath);
+                    File.Move(tmp, profilePath);
+                }
+                catch (Exception ex) { Log("profile save fail " + ex.Message); }
             }
-            catch (Exception ex) { Log("profile save fail " + ex.Message); }
         }
 
         // ------------------------------------------------------------ 记忆
@@ -422,7 +436,7 @@ namespace XiaoxiaoZhuochong
 
         /// <summary>每 10 轮起一个后台线程提取记忆；不打断当前对话。</summary>
         private void MaybeStartMemory()        {
-            if (!dataReady || memoryBusy) return;
+            if (!dataReady || memoryBusy || personaBusy) return;
             if (!ChatPersona.ShouldRemember(profile.TurnsSinceMemory)) return;
             if (chatHistory.Count < 4) return;
 
@@ -506,6 +520,124 @@ namespace XiaoxiaoZhuochong
             finally
             {
                 memoryBusy = false;
+            }
+        }
+
+        // ------------------------------------------------------------ 慢慢长出来的性格
+
+        /// <summary>每 6 轮起一个后台线程，从最近对话里整理她自己的性格变化；不打断当前对话。</summary>
+        private void MaybeStartPersonaGrowth()
+        {
+            if (!CanStartPersonaGrowth()) return;
+            if (!ChatPersona.ShouldGrowPersona(profile.TurnsSincePersona)) return;
+            if (chatHistory.Count < 4) return;
+            StartPersonaGrowth(BuildTranscript(), "local");
+        }
+
+        private bool CanStartPersonaGrowth()
+        {
+            return dataReady && !personaBusy && !memoryBusy;
+        }
+
+        private void StartPersonaGrowth(string transcript, string source)
+        {
+            if (!CanStartPersonaGrowth()) return;
+            string system = "你是一个只整理角色性格成长的小本子，严格按用户给的格式输出，不聊天。";
+            string prompt = ChatPersona.BuildPersonaGrowthPrompt(profile, transcript, source);
+            int version = personaVersion;
+            personaBusy = true;
+            Log("persona growth begin turns=" + profile.TurnsSincePersona + " source=" + source);
+            Thread t = new Thread(delegate () { PersonaGrowthWorker(system, prompt, version, source); });
+            t.IsBackground = true;
+            t.Name = "pet-persona-growth";
+            t.Start();
+        }
+
+        /// <summary>抖音私信也算一轮相处；成功后累计，到 6 轮就从这位联系人的最近私信里提炼。</summary>
+        private void DouyinPersonaTurn(string contact)
+        {
+            if (!dataReady || string.IsNullOrEmpty(contact)) return;
+            profile.TurnsSincePersona++;
+            SaveProfile();
+            DouyinMaybeStartPersonaGrowth(contact);
+        }
+
+        private void DouyinMaybeStartPersonaGrowth(string contact)
+        {
+            if (!CanStartPersonaGrowth()) return;
+            if (!ChatPersona.ShouldGrowPersona(profile.TurnsSincePersona)) return;
+            List<DouyinChatLine> lines = DouyinHistoryRecent(contact, 18);
+            if (lines.Count < 4) return;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < lines.Count; i++)
+            {
+                DouyinChatLine l = lines[i];
+                if (l == null || string.IsNullOrEmpty(l.Text)) continue;
+                string text = ChatPersona.Clean(l.Text, 100);
+                if (text.Length == 0) continue;
+                // 启动问候不是相处，不要拿它来改性格。
+                if (text.IndexOf("我来刷抖音啦", StringComparison.Ordinal) >= 0) continue;
+                // 联系人名字不进提示词，避免成长记录里带出具体的人。
+                text = text.Replace(contact, "对方");
+                sb.Append(l.FromMe ? "我：" : "对方：").Append(text).Append('\n');
+            }
+            if (sb.Length == 0) return;
+            StartPersonaGrowth(sb.ToString(), "douyin");
+        }
+
+        private void PersonaGrowthWorker(string system, string prompt, int version, string source)
+        {
+            try
+            {
+                string err;
+                if (!AiEngine.EnsureStarted(out err)) { Log("persona growth ai fail " + err); return; }
+                string json = ChatLogic.BuildRequestJson("local", system, new ChatTurn[0], prompt,
+                    260, false, 0.35, 0.9, 50, 0.0);
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(AiEngine.BaseUrl + "/v1/chat/completions");
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Timeout = 30000;
+                req.ReadWriteTimeout = 90000;
+                req.Proxy = null;
+                req.KeepAlive = false;
+                byte[] body = Encoding.UTF8.GetBytes(json);
+                req.ContentLength = body.Length;
+                using (Stream rs = req.GetRequestStream()) rs.Write(body, 0, body.Length);
+                string raw;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    raw = sr.ReadToEnd();
+
+                if (version != personaVersion)
+                {
+                    Log("persona growth stale, drop source=" + source);
+                    return;
+                }
+                string content = ChatLogic.StripThink(ChatLogic.ResponseContent(raw));
+                string[] traits = ChatPersona.ParsePersonaTraits(content);
+                Log("persona growth raw len=" + content.Length + " traits=" + traits.Length + " source=" + source);
+                if (traits.Length > 0)
+                {
+                    string before = profile.PersonaGrowth ?? "";
+                    string after = ChatPersona.MergePersonaGrowth(before, traits);
+                    if (!string.Equals(before, after, StringComparison.Ordinal))
+                    {
+                        profile.PersonaGrowth = after;
+                        SaveProfile();
+                        Log("persona growth updated items=" + ChatPersona.CountPersonaGrowthItems(after)
+                            + " chars=" + ChatPersona.PersonaGrowthForPrompt(after).Length + " source=" + source);
+                    }
+                }
+                profile.TurnsSincePersona = 0;
+                SaveProfile();
+            }
+            catch (Exception ex)
+            {
+                Log("persona growth worker fail " + ex.Message + " source=" + source);
+            }
+            finally
+            {
+                personaBusy = false;
             }
         }
 
@@ -605,6 +737,10 @@ namespace XiaoxiaoZhuochong
                 else
                 {
                     profile.Persona = ChatPersona.SafePersona(text);
+                    // 基础人设换了，旧聊天长出来的性子就不再适用，重新慢慢长。
+                    profile.PersonaGrowth = "";
+                    profile.TurnsSincePersona = 0;
+                    personaVersion++;
                     Say("嗯，我记住了。以后我就照这个样子陪着你。", 6.0);
                 }
                 editField = null;
@@ -631,8 +767,11 @@ namespace XiaoxiaoZhuochong
                 return true;
             }
             profile.Persona = ChatPersona.SafePersona(text);
+            profile.PersonaGrowth = "";
             profile.Onboarded = true;
             profile.TurnsSinceMemory = 0;
+            profile.TurnsSincePersona = 0;
+            personaVersion++;
             onboarding = false;
             onboardStep = -1;
             SaveProfile();
@@ -677,17 +816,31 @@ namespace XiaoxiaoZhuochong
             Say(s, 12.0);
         }
 
+        private void ShowPersonaGrowth()
+        {
+            string basePersona = ChatPersona.SafePersona(profile.Persona);
+            string growth = ChatPersona.PersonaGrowthForPrompt(profile.PersonaGrowth);
+            string s = "最开始的人设：" + basePersona + "\n\n";
+            if (growth.Length == 0) s += "还没长出新的性子，多陪我说说话，我会慢慢变的。";
+            else s += "相处中慢慢长出来的：\n· " + growth.Replace("；", "\n· ");
+            MessageBox.Show(this, s, "小小桌宠 · 慢慢长成的样子", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
         private void ClearChatData()
         {
-            if (memoryBusy) { Say("我还在整理记忆，等几秒再清。", 5.0); return; }
+            if (memoryBusy || personaBusy) { Say("我还在整理记忆，等几秒再清。", 5.0); return; }
             MessageBoxResult r = MessageBox.Show(
-                "会删掉所有聊天记录和关于你的记忆，名字、称呼、人设会保留。\n\n确定要清除吗？",
+                "会删掉所有聊天记录和关于你的记忆，名字、称呼、人设会保留；相处中长出来的性格会重新开始。\n\n确定要清除吗？",
                 "小小桌宠 · 清除聊天记录", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (r != MessageBoxResult.Yes) return;
 
             chatHistory.Clear();
             lock (memoryGate) memories.Clear();
             profile.TurnsSinceMemory = 0;
+            // 成长记录是从聊天里长出来的，聊天清掉就重新开始；基础人设保留。
+            profile.PersonaGrowth = "";
+            profile.TurnsSincePersona = 0;
+            personaVersion++;
             SaveProfile();
             StopDouyinMonitor();
             try { if (File.Exists(historyPath)) File.Delete(historyPath); } catch { }
@@ -737,6 +890,8 @@ namespace XiaoxiaoZhuochong
             profile = new ChatProfile();
             profile.Onboarded = false;
             profile.TurnsSinceMemory = 0;
+            profile.TurnsSincePersona = 0;
+            personaVersion++;
             SaveProfile();
             ShowChat();
             StartOnboarding();

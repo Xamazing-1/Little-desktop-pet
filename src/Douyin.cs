@@ -725,7 +725,7 @@ namespace XiaoxiaoZhuochong
             }
         }
 
-        private async Task<bool> DouyinSendAsync(string contact, string text, bool fallbackClipboard = true)
+        private async Task<bool> DouyinSendAsync(string contact, string text, bool fallbackClipboard = true, bool countForPersona = true)
         {
             contact = DouyinConfig.Clean(contact);
             if (contact.Length == 0 || string.IsNullOrEmpty(text))
@@ -847,6 +847,7 @@ namespace XiaoxiaoZhuochong
                 if (ok)
                 {
                     DouyinHistoryAppend(contact, true, text, DateTime.Now);
+                    if (countForPersona) DouyinPersonaTurn(contact);
                     SetDouyinStatus("已发送给「" + contact + "」。");
                     return true;
                 }

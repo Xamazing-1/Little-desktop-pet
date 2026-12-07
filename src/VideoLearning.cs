@@ -169,6 +169,18 @@ namespace XiaoxiaoZhuochong
         /// </summary>
         private async Task<bool> VideoLearningRecordAsync(VideoUnderstandingResult vr, string contact, bool fromMe)
         {
+            return await VideoLearningRecordCoreAsync(vr, contact, fromMe, false);
+        }
+
+        /// <summary>自己刷推荐页看到的视频：记成“我自己刷到”，不是主人或好友分享。</summary>
+        private async Task<bool> VideoLearningRecordSelfAsync(VideoUnderstandingResult vr)
+        {
+            return await VideoLearningRecordCoreAsync(vr, "", false, true);
+        }
+
+        private async Task<bool> VideoLearningRecordCoreAsync(VideoUnderstandingResult vr,
+            string contact, bool fromMe, bool selfWatched)
+        {
             if (vr == null) return false;
             string url = (vr.Url ?? "").Trim();
             if (url.Length == 0) return false;
@@ -190,8 +202,13 @@ namespace XiaoxiaoZhuochong
                 context = context.Replace("对方刚分享", "主人刚分享");
                 context = context.Replace("对方发来", "主人发来");
             }
+            else if (selfWatched)
+            {
+                context = context.Replace("对方刚分享", "我自己刚刷到");
+                context = context.Replace("对方发来", "我自己刚刷到");
+            }
             context = VideoLearnTrim(context, 1400);
-            string title = VideoLogic.CleanPromptText(vr.Title, 80);
+            string title = VideoLogic.CleanVideoTitle(vr.Title);
             if (title.Length == 0) title = "未命名视频";
             string author = VideoLogic.CleanPromptText(vr.Author, 40);
             string[] facts = await VideoLearningDistillAsync(title, author, context);
@@ -200,7 +217,7 @@ namespace XiaoxiaoZhuochong
             n.Title = title;
             n.Author = author;
             n.Url = url;
-            n.Source = fromMe ? "主人分享" : "抖音好友分享";
+            n.Source = selfWatched ? "自己刷到" : (fromMe ? "主人分享" : "抖音好友分享");
             n.Contact = contact ?? "";
             n.LearnedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             n.Context = context;
@@ -226,9 +243,21 @@ namespace XiaoxiaoZhuochong
                 });
             }
 
-            VideoLearningRememberFact(n, fromMe, contact);
+            VideoLearningRememberFact(n, fromMe, contact, selfWatched);
             Log("video learned title=" + n.Title + " facts=" + facts.Length + " source=" + n.Source);
             return true;
+        }
+
+        private LearnedVideo VideoLearningFindByUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return null;
+            lock (videoLearnGate)
+            {
+                for (int i = 0; i < learnedVideos.Count; i++)
+                    if (string.Equals(learnedVideos[i].Url, url, StringComparison.OrdinalIgnoreCase))
+                        return learnedVideos[i];
+            }
+            return null;
         }
 
         /// <summary>让本地对话组件把视频理解原文压成几条以后聊天能用的知识点；失败就只留原文。</summary>
@@ -239,6 +268,7 @@ namespace XiaoxiaoZhuochong
             {
                 string system = "你是一个视频学习笔记助手，只根据给定材料提炼，不聊天，不编造。";
                 string prompt = "下面是对一个抖音视频的理解材料。请提炼 3-6 条以后聊天时可以自然引用的知识点、观点或事实。"
+                    + "先根据标题、页面文案、语音转写和画面文字提炼；画面描述只作补充，不能盖过文字里的信息。"
                     + "每条不超过 40 个字，每行一条；不要编号，不要解释；材料没提到的不要写。"
                     + "不要写「视频介绍了…」「视频是测试…」这类空话，每条都要有具体内容。"
                     + "\n标题：" + title
@@ -288,13 +318,16 @@ namespace XiaoxiaoZhuochong
         }
 
         /// <summary>往长期记忆里放一条索引；视频细节留在学习笔记里，避免把 memory.txt 撑大。</summary>
-        private void VideoLearningRememberFact(LearnedVideo n, bool fromMe, string contact)
+        private void VideoLearningRememberFact(LearnedVideo n, bool fromMe, string contact, bool selfWatched)
         {
             if (!dataReady || n == null) return;
             try
             {
                 List<string> facts = new List<string>();
-                if (fromMe)
+                string pet = (profile != null && !string.IsNullOrEmpty(profile.PetName)) ? profile.PetName : "桌宠";
+                if (selfWatched)
+                    facts.Add(pet + "自己刷抖音时看过视频《" + n.Title + "》");
+                else if (fromMe)
                     facts.Add("对方分享过抖音视频《" + n.Title + "》");
                 else
                     facts.Add("抖音好友「" + (contact ?? "") + "」分享过视频《" + n.Title + "》");
@@ -304,9 +337,12 @@ namespace XiaoxiaoZhuochong
                 string[] incoming = new string[facts.Count];
                 for (int i = 0; i < facts.Count; i++)
                 {
-                    incoming[i] = fromMe
-                        ? ChatPersona.NormalizeMemory(facts[i], profile.UserName)
-                        : VideoLearnTrim(facts[i], ChatPersona.MaxMemoryChars);
+                    // 自己刷到的是她的经历，不是“对方”的经历；不要套 NormalizeMemory 的对方前缀。
+                    incoming[i] = selfWatched
+                        ? VideoLearnTrim(facts[i], ChatPersona.MaxMemoryChars)
+                        : (fromMe
+                            ? ChatPersona.NormalizeMemory(facts[i], profile.UserName)
+                            : VideoLearnTrim(facts[i], ChatPersona.MaxMemoryChars));
                 }
                 string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
                 List<ChatMemory> merged = ChatPersona.MergeMemories(MemorySnapshot(), incoming, now);
@@ -324,14 +360,7 @@ namespace XiaoxiaoZhuochong
 
         private static bool VideoLearningIntent(string text)
         {
-            if (string.IsNullOrEmpty(text)) return false;
-            string[] words = new string[] {
-                "视频", "抖音", "分享", "看过", "记得", "上次", "之前", "那个",
-                "刷到", "内容", "讲的", "博主", "作者"
-            };
-            for (int i = 0; i < words.Length; i++)
-                if (text.IndexOf(words[i], StringComparison.Ordinal) >= 0) return true;
-            return false;
+            return VideoLogic.VideoRecallIntent(text);
         }
 
         private static int VideoLearningScore(string userText, LearnedVideo n)
@@ -385,10 +414,14 @@ namespace XiaoxiaoZhuochong
                 int score = VideoLearningScore(userText, snapshot[i]);
                 if (score > 0) scored.Add(new KeyValuePair<int, LearnedVideo>(score, snapshot[i]));
             }
+            // 只说“看美女”“你怎么不回复”这类短句时，不能被标题里的“美女/怎么”两个字
+            // 误判成视频追问；要么有明确视频意图，要么匹配分数足够高。
             scored.Sort(delegate(KeyValuePair<int, LearnedVideo> a, KeyValuePair<int, LearnedVideo> b)
             {
                 return b.Key.CompareTo(a.Key);
             });
+            int bestScore = scored.Count > 0 ? scored[0].Key : 0;
+            if (!VideoLogic.VideoRecallShouldAttach(userText, bestScore)) return "";
 
             List<LearnedVideo> picked = new List<LearnedVideo>();
             for (int i = 0; i < scored.Count && picked.Count < 3; i++) picked.Add(scored[i].Value);
@@ -403,7 +436,9 @@ namespace XiaoxiaoZhuochong
             for (int i = 0; i < picked.Count; i++)
             {
                 LearnedVideo n = picked[i];
-                sb.Append("- 《").Append(n.Title).Append("》");
+                string displayTitle = VideoLogic.CleanVideoTitle(n.Title);
+                if (displayTitle.Length == 0) displayTitle = "未命名视频";
+                sb.Append("- 《").Append(displayTitle).Append("》");
                 if (!string.IsNullOrEmpty(n.Author)) sb.Append("（").Append(n.Author).Append("）");
                 if (!string.IsNullOrEmpty(n.Source))
                 {
@@ -416,7 +451,12 @@ namespace XiaoxiaoZhuochong
                 if (n.Facts != null && n.Facts.Length > 0)
                 {
                     for (int k = 0; k < n.Facts.Length && k < 3; k++)
+                    {
+                        // 旧笔记里可能留下“包含 upbeat 背景音乐”“时间戳从 00:00…”这类
+                        // 非内容条目，不再带进上下文；也不因过滤后为空就退回未清洗原文。
+                        if (VideoLogic.IsVideoNoiseFact(n.Facts[k])) continue;
                         detail = detail.Length == 0 ? n.Facts[k] : detail + "；" + n.Facts[k];
+                    }
                 }
                 else detail = n.Context;
                 detail = VideoLearnTrim(detail, 280);

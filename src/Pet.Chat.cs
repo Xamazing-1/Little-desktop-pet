@@ -299,6 +299,7 @@ namespace XiaoxiaoZhuochong
                 RewriteHistory();
                 SetPendingQuestion(ask, text);
                 profile.TurnsSinceMemory++;
+                profile.TurnsSincePersona++;
                 SaveProfile();
                 Say(ask, 12.0);
                 chatHint.Visibility = Visibility.Visible;
@@ -316,6 +317,7 @@ namespace XiaoxiaoZhuochong
             chatHistory.Add(new ChatTurn("user", text));
             AppendHistory(chatHistory[chatHistory.Count - 1]);
             profile.TurnsSinceMemory++;
+            profile.TurnsSincePersona++;
             SaveProfile();
             lastMove = now;
             Thread t = new Thread(delegate () { ChatWorker(learnedContext); });
@@ -404,6 +406,24 @@ namespace XiaoxiaoZhuochong
                 shown = ChatPersona.GuardReply(shown, profile);
                 if (shown.Length == 0) { FinishChat("（这次没想出什么…）", false); return; }
 
+                // 第二道工序：让模型按“她本人 + 真人说话”再审一遍。
+                // 合格保留，不合格只取改写后的最终消息；自检失败也不会吞掉回复。
+                try
+                {
+                    PostChat(delegate { Say("（我再顺一下话…）", 20.0); });
+                    string scene = "主对话：她正在和「"
+                        + ChatPersona.SafeUserName(profile == null ? "" : profile.UserName)
+                        + "」面对面说话；这是她自己的桌宠气泡，不是客服窗口。";
+                    ChatSelfCheckResult selfCheck = ChatSelfCheck.Review(shown, user, profile, scene,
+                        learnedContext, 72);
+                    if ((selfCheck.Checked || selfCheck.Changed) && !string.IsNullOrEmpty(selfCheck.Text)) shown = selfCheck.Text;
+                    Log("selfcheck main changed=" + selfCheck.Changed + " note=" + selfCheck.Note);
+                }
+                catch (Exception sex)
+                {
+                    Log("selfcheck main fail " + sex.Message);
+                }
+
                 // 她如果是在问“这个我不懂/没听明白”，把标记去掉再显示，并记住这个问题。
                 bool marked = AskLogic.HasMarker(shown);
                 string askQuestion = AskLogic.ExtractQuestion(shown);
@@ -420,6 +440,7 @@ namespace XiaoxiaoZhuochong
                 RewriteHistory();
                 FinishChat(shown, true);
                 MaybeStartMemory();
+                MaybeStartPersonaGrowth();
             }
             catch (WebException wex)
             {

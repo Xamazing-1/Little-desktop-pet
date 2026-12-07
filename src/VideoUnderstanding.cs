@@ -51,7 +51,8 @@ namespace XiaoxiaoZhuochong
 
         // ------------------------------------------------------------ 入口：理解一个视频
 
-        private async Task<VideoUnderstandingResult> DouyinUnderstandVideoAsync(string contact, string pageUrl, string incoming)
+        private async Task<VideoUnderstandingResult> DouyinUnderstandVideoAsync(string contact, string pageUrl, string incoming,
+            bool silent = false, int maxSeconds = 95)
         {
             VideoUnderstandingResult r = new VideoUnderstandingResult();
             bool modal = string.Equals(pageUrl, "modal", StringComparison.OrdinalIgnoreCase);
@@ -90,8 +91,8 @@ namespace XiaoxiaoZhuochong
                 string frames = Path.Combine(dir, id + ".frames");
 
                 VideoPageInfo info = modal
-                    ? await DouyinRecordCurrentVideoAsync(id, dir)
-                    : await DouyinRecordVideoAsync(r.Url, id, dir);
+                    ? await DouyinRecordCurrentVideoAsync(id, dir, silent, maxSeconds)
+                    : await DouyinRecordVideoAsync(r.Url, id, dir, silent, maxSeconds);
                 if (info != null)
                 {
                     if (!modal) r.Title = DouyinShareLogic.CleanTitle(info.Title);
@@ -319,8 +320,15 @@ namespace XiaoxiaoZhuochong
                 if (r.Author.Length > 0) b.AppendLine("- 作者：" + r.Author);
                 if (r.LocalPath.Length > 0) b.AppendLine("- 本地：" + r.LocalPath);
                 b.AppendLine("- 时长：" + data.Duration.ToString("0.##") + " 秒");
-                if (data.Vision.Length > 0) b.AppendLine("- 画面：" + data.Vision);
                 b.AppendLine("- 语音：" + (data.Asr.Length > 0 ? data.Asr : "无"));
+                List<string> ocrLines = new List<string>();
+                for (int i = 0; i < data.Frames.Count && ocrLines.Count < 6; i++)
+                {
+                    string text = VideoLogic.CleanPromptText(data.Frames[i].Ocr, 120);
+                    if (text.Length >= 2) ocrLines.Add(text);
+                }
+                if (ocrLines.Count > 0) b.AppendLine("- 画面文字：" + string.Join("；", ocrLines.ToArray()));
+                if (data.Vision.Length > 0) b.AppendLine("- 画面（补充）：" + data.Vision);
                 b.AppendLine();
                 b.AppendLine("## 关键画面");
                 for (int i = 0; i < data.Frames.Count; i++)

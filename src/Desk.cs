@@ -28,6 +28,13 @@ namespace XiaoxiaoZhuochong
     [StructLayout(LayoutKind.Sequential)]
     internal struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct LASTINPUTINFO
+    {
+        public uint cbSize;
+        public uint dwTime;
+    }
+
     /// <summary>
     /// 少量必要的 Win32 调用：判断前台窗口是否全屏（全屏时她要自动让位）、
     /// 置顶窗口、取屏幕/光标位置。图标层相关的跨进程读取代码已经移除，不再碰别的进程内存。
@@ -109,6 +116,25 @@ namespace XiaoxiaoZhuochong
 
         [DllImport("user32.dll")]
         public static extern bool GetCursorPos(out POINT p);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
+
+        /// <summary>系统最近一次键鼠输入过去了多少秒；用来判断主人是不是在忙。</summary>
+        public static int IdleSeconds()
+        {
+            try
+            {
+                LASTINPUTINFO info = new LASTINPUTINFO();
+                info.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+                if (!GetLastInputInfo(ref info)) return 0;
+                uint now = unchecked((uint)Environment.TickCount);
+                uint idle = now - info.dwTime;
+                if (idle > int.MaxValue) idle = 0;
+                return (int)(idle / 1000);
+            }
+            catch { return 0; }
+        }
 
         internal struct MONITORINFO
         {

@@ -1,7 +1,7 @@
-﻿# 小小桌宠 安装包构建（Setup.cs 内嵌 payload.zip + uninstall.exe）
+# 小小桌宠 安装包构建（Setup.cs 内嵌 payload.zip + uninstall.exe）
 # 用法： pwsh -File <仓库>\src\installer\build_installer.ps1 [-Version 1.2] [-OutDir <输出目录>]
 param(
-    [string]$Version = "1.6.1",
+    [string]$Version = "1.7.0",
     [string]$OutDir = ""
 )
 $ErrorActionPreference = "Stop"

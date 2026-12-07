@@ -49,7 +49,7 @@ namespace XiaoxiaoZhuochong
                             Log("douyin startup greeting skipped, latest is video: " + name);
                             continue;
                         }
-                        bool ok = await DouyinSendAsync(name, DouyinStartupGreeting, false);
+                        bool ok = await DouyinSendAsync(name, DouyinStartupGreeting, false, false);
                         Log("douyin startup greeting " + name + " ok=" + ok);
                         await Task.Delay(800);
                     }
@@ -67,6 +67,7 @@ namespace XiaoxiaoZhuochong
             finally
             {
                 if (DouyinCfg.AutoReply || DouyinCfg.VideoLearn) StartDouyinMonitor(true, true);
+                StartAutoDouyinTimer();
             }
         }
 

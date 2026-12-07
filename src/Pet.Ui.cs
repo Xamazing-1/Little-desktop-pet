@@ -464,6 +464,8 @@ namespace XiaoxiaoZhuochong
             talk.DropDownItems.Add(Mi("名字设定…", delegate { BeginProfileEdit("name"); }));
             talk.DropDownItems.Add(Mi("称呼设定…", delegate { BeginProfileEdit("user"); }));
             talk.DropDownItems.Add(Mi("人设设定…", delegate { BeginProfileEdit("persona"); }));
+            talk.DropDownItems.Add(Mi("看看性格长成什么样了…", delegate { ShowPersonaGrowth(); }));
+            talk.DropDownItems.Add(Mi("让她提个要求…", delegate { SayMemoryRequestNow(); }));
             talk.DropDownItems.Add(Sep());
             talk.DropDownItems.Add(Mi("查看记住了什么", delegate { ShowMemoryCount(); }));
             talk.DropDownItems.Add(Mi("编辑核心记忆…", delegate { OpenCoreCard(); }));
@@ -539,6 +541,27 @@ namespace XiaoxiaoZhuochong
                 }
             };
             douyin.DropDownItems.Add(douyinLearn);
+            WF.ToolStripMenuItem douyinBrowse = new WF.ToolStripMenuItem("空闲时自己刷推荐页");
+            douyinBrowse.CheckOnClick = true;
+            douyinBrowse.Checked = DouyinConfig.Load().AutoBrowse;
+            douyinBrowse.Click += delegate
+            {
+                DouyinConfig c = DouyinConfig.Load();
+                c.AutoBrowse = douyinBrowse.Checked;
+                c.Save();
+                douyinCfg = c;
+                if (c.AutoBrowse)
+                {
+                    StartAutoDouyinTimer();
+                    Say("好，你忙的时候我自己刷会儿抖音，看到像我的视频就发给你。", 7.0);
+                }
+                else
+                {
+                    StopAutoDouyin();
+                    Say("好，我不自己刷了，等你叫我。", 5.0);
+                }
+            };
+            douyin.DropDownItems.Add(douyinBrowse);
             douyin.DropDownItems.Add(Mi("查看抖音聊天记忆…", delegate { OpenDouyinChatMemory(); }));
             m.Items.Add(douyin);
 

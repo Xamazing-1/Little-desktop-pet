@@ -132,6 +132,7 @@ namespace XiaoxiaoZhuochong
             string t = Collapse(title);
             if (t.Length == 0) return "";
             t = Regex.Replace(t, @"\s*[-_|]\s*抖音\s*$", "", RegexOptions.IgnoreCase).Trim();
+            t = VideoLogic.CleanVideoTitle(t);
             if (string.Equals(t, "抖音", StringComparison.OrdinalIgnoreCase)) return "";
             if (t.IndexOf("记录美好生活", StringComparison.Ordinal) >= 0) return "";
             if (t.Length > 80) t = t.Substring(0, 80).Trim();

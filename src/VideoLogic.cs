@@ -183,18 +183,112 @@ namespace XiaoxiaoZhuochong
             return d;
         }
 
+        /// <summary>去掉分享卡片前缀和尾部标点，只留下能读的标题。</summary>
+        public static string CleanVideoTitle(string title)
+        {
+            string t = CleanPromptText(title, 80);
+            if (t.Length == 0) return "";
+            t = Regex.Replace(t, @"^\s*[\[【（(]\s*(?:分享视频|分享|视频|图文|图集)\s*[\]】）)]\s*", "", RegexOptions.IgnoreCase);
+            t = t.Trim(' ', '\t', '\r', '\n', '，', ',', '。', '.', '！', '!', '？', '?', '：', ':', '；', ';');
+            return CleanPromptText(t, 80);
+        }
+
+        /// <summary>太短、只有“woc/盒/分享”这类口头的标题，不能当成视频内容。</summary>
+        public static bool IsVideoTitleUseful(string title)
+        {
+            string t = CleanVideoTitle(title);
+            string compact = Regex.Replace(t.ToLowerInvariant(), @"[^\u4e00-\u9fa5a-z0-9]", "");
+            if (compact.Length < 2) return false;
+            string[] weak = new string[] { "分享", "视频", "抖音", "woc", "卧槽", "啊这", "哈哈", "笑死", "无语" };
+            for (int i = 0; i < weak.Length; i++)
+                if (compact == weak[i]) return false;
+            // “woc，盒！”这种只剩语气词 + 单字的标题，信息量不够，交给画面兜底。
+            if (Regex.IsMatch(compact, @"^(?:woc|卧槽|啊这|哈哈|笑死|无语)盒?$", RegexOptions.IgnoreCase)) return false;
+            return true;
+        }
+
+        /// <summary>语音只有背景音乐、掌声、时间码这类非说话内容时，不要当台词引用。</summary>
+        public static bool IsAsrNoise(string asr)
+        {
+            string s = CleanPromptText(asr ?? "", 500).Trim();
+            if (s.Length == 0) return true;
+            string lower = s.ToLowerInvariant();
+            // 语音转写偶尔只回时间码。
+            if (Regex.IsMatch(s, @"^\d{1,2}\s*[:：]\s*\d{2}(?:[./]\d+)?$")) return true;
+            if (Regex.IsMatch(lower,
+                @"^(?:[\(（\[\{]\s*)?(?:upbeat\s*)?(?:music|bgm|background\s*music|applause|laughter|silence|blank_audio|no\s*speech)(?:\s*[\)）\]\}])?[\s\.…,，。！？!?~～\-]*$",
+                RegexOptions.IgnoreCase))
+                return true;
+            if (lower.IndexOf("upbeat music", StringComparison.Ordinal) >= 0
+                && Regex.Replace(s, @"[^\u4e00-\u9fa5]", "").Length < 2)
+                return true;
+            string compact = Regex.Replace(lower, @"[^a-z0-9\u4e00-\u9fa5]", "");
+            if (compact.Length < 4) return true;
+            string[] weak = new string[] { "backgroundmusic", "music", "bgm", "applause", "laughter", "silence", "nospeech", "blankaudio" };
+            for (int i = 0; i < weak.Length; i++)
+                if (compact == weak[i]) return true;
+            return false;
+        }
+
+        /// <summary>视频学习笔记里只记“背景音乐/时间戳”的条目，不该当成聊天素材。</summary>
+        public static bool IsVideoNoiseFact(string fact)
+        {
+            string s = CleanPromptText(fact ?? "", 200);
+            if (s.Length == 0) return true;
+            if (IsAsrNoise(s)) return true;
+            return Regex.IsMatch(s, @"\b(?:upbeat|bgm|background\s*music)\b|背景音乐|时间戳",
+                RegexOptions.IgnoreCase);
+        }
+
+        /// <summary>这句话是不是在问视频/抖音/刚才的分享；普通短句不要被旧视频上下文劫持。</summary>
+        public static bool VideoRecallIntent(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            string[] words = new string[] {
+                "视频", "抖音", "分享的视频", "分享那个", "分享的", "看过", "刷到",
+                "刚才那个视频", "上个视频", "上一条视频", "这个视频",
+                "视频里", "视频内容", "什么梗", "这个梗",
+                "作者是谁", "作者叫啥", "作者叫什么", "博主是谁", "博主叫啥"
+            };
+            for (int i = 0; i < words.Length; i++)
+                if (text.IndexOf(words[i], StringComparison.Ordinal) >= 0) return true;
+            return false;
+        }
+
+        /// <summary>只有明确的视频追问，或者标题/正文命中足够强时，才把视频笔记带进回答。</summary>
+        public static bool VideoRecallShouldAttach(string text, int bestScore)
+        {
+            return VideoRecallIntent(text) || bestScore >= 8;
+        }
+
         public static string BuildContext(VideoProbeData d, string title, string author, string url, int maxChars, string description = "")
         {
             if (d == null) d = new VideoProbeData();
             StringBuilder b = new StringBuilder();
             b.Append("对方刚分享了一个抖音视频。");
-            string t = CleanPromptText(title, 80);
+            string t = CleanVideoTitle(title);
             string a = CleanPromptText(author, 40);
             string desc = CleanPromptText(description, 120);
-            if (t.Length > 0) b.Append("标题：").Append(t).Append("。");
+            if (t.Length > 0 && IsVideoTitleUseful(t)) b.Append("标题：").Append(t).Append("。");
             if (a.Length > 0) b.Append("作者：").Append(a).Append("。");
             if (desc.Length > 0 && desc != t) b.Append("页面文案：").Append(desc).Append("。");
             if (d.Duration > 0) b.Append("时长约 ").Append(Math.Round(d.Duration).ToString(CultureInfo.InvariantCulture)).Append(" 秒。");
+
+            // 先放可读文字，再放画面描述；maxChars 截断时不能把字幕和语音挤掉。
+            if (d.Asr.Length > 0 && !IsAsrNoise(d.Asr))
+                b.Append("语音里说：").Append(d.Asr).Append("。");
+
+            List<string> ocr = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < d.Frames.Count && ocr.Count < 6; i++)
+            {
+                string s = CleanPromptText(d.Frames[i].Ocr, 120);
+                if (s.Length < 2 || seen.Contains(s)) continue;
+                if (Regex.IsMatch(s, @"^\d{1,2}\s*[:：]\s*\d{2}(?:[./]\d+)?$")) continue;
+                seen.Add(s);
+                ocr.Add("第" + Math.Round(d.Frames[i].Time).ToString(CultureInfo.InvariantCulture) + "秒：\"" + s + "\"");
+            }
+            if (ocr.Count > 0) b.Append("画面文字：").Append(string.Join("；", ocr.ToArray())).Append("。");
 
             string vision = CleanPromptText(d.Vision, 220);
             if (vision.Length == 0 && d.Frames.Count > 0)
@@ -211,20 +305,6 @@ namespace XiaoxiaoZhuochong
                 vision = CleanPromptText(string.Join("；", caps.ToArray()), 220);
             }
             if (vision.Length > 0) b.Append("画面内容：").Append(vision).Append("。");
-
-            if (d.Asr.Length > 0)
-                b.Append("语音里说：").Append(d.Asr).Append("。");
-
-            List<string> ocr = new List<string>();
-            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
-            for (int i = 0; i < d.Frames.Count && ocr.Count < 6; i++)
-            {
-                string s = CleanPromptText(d.Frames[i].Ocr, 120);
-                if (s.Length < 2 || seen.Contains(s)) continue;
-                seen.Add(s);
-                ocr.Add("第" + Math.Round(d.Frames[i].Time).ToString(CultureInfo.InvariantCulture) + "秒：\"" + s + "\"");
-            }
-            if (ocr.Count > 0) b.Append("画面文字：").Append(string.Join("；", ocr.ToArray())).Append("。");
 
             if (d.Frames.Count > 0)
             {

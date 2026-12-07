@@ -259,6 +259,10 @@ private double hungerBase = 22.0;
         // 闲聊
         private DateTime nextChatter = DateTime.MinValue;
         private string lastChatter = "";
+        // 根据长期记忆主动提要求：不要跟普通闲聊一样频繁
+        private DateTime nextMemoryRequest = DateTime.MinValue;
+        private string lastMemoryRequest = "";
+        private string lastMemoryRequestMemory = "";
 
         // 眨眼：idle_blink 只把原画的眼睑/睫毛贴到 idle 上（整只不重画），闭眼 120ms
         private DateTime blinkUntil = DateTime.MinValue;
@@ -478,6 +482,12 @@ private double hungerBase = 22.0;
                 {
                     string flag = File.ReadAllText(Path.Combine(AppDir, "debug.flag"));
                     if (flag.IndexOf("chattest", StringComparison.OrdinalIgnoreCase) >= 0) ShowChat();
+                    if (flag.IndexOf("autodouyin", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        autoDouyinDebugForce = true;
+                        nextAutoDouyin = DateTime.Now.AddSeconds(8);
+                        Log("auto douyin debug force");
+                    }
                 }
                 catch { }
             }
@@ -487,6 +497,7 @@ private double hungerBase = 22.0;
         {
             closingApp = true;
             HideChat();
+            StopAutoDouyin();
             StopDouyinMonitor();
             AiEngine.Stop();            // 把 llama-server 一起带走，别留后台进程
             VisionEngine.Stop();        // 视觉模型也是按需起的，退出时一起收掉
@@ -501,6 +512,7 @@ private double hungerBase = 22.0;
         {
             closingApp = true;
             HideChat();
+            StopAutoDouyin();
             StopDouyinMonitor();
             AiEngine.Stop();
             VisionEngine.Stop();

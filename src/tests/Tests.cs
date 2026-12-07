@@ -68,8 +68,10 @@ namespace XiaoxiaoZhuochong.Tests
             TestChat();
             TestAskLogic();
             TestPersona();
+            TestChatSelfCheck();
             TestMemoryTiers();
             TestDouyinConfig();
+            TestDouyinAuto();
             TestDouyinChatLog();
             TestDouyinShare();
             TestVideoLogic();
@@ -435,6 +437,28 @@ namespace XiaoxiaoZhuochong.Tests
             True("自定义名字进人设", prompt.Contains("小蓝"), null);
             True("自定义称呼进人设", prompt.Contains("阿枫"), null);
             True("自定义人设进人设", prompt.Contains("嘴硬心软"), null);
+            p.PersonaGrowth = "越来越会撒娇|被夸会嘴硬但心里开心";
+            string grown = ChatLogic.SystemPrompt(p, 2, 120, null);
+            True("成长性格进人设", grown.Contains("越来越会撒娇") && grown.Contains("被夸会嘴硬"), null);
+            True("成长不覆盖基础人设", grown.Contains("嘴硬心软") && grown.Contains("不是突然换人"), null);
+            Eq("成长分隔转分号", "越来越会撒娇；被夸会嘴硬但心里开心", ChatPersona.PersonaGrowthForPrompt(p.PersonaGrowth));
+            Eq("5 轮不成长", false, ChatPersona.ShouldGrowPersona(5));
+            Eq("6 轮成长", true, ChatPersona.ShouldGrowPersona(6));
+            Eq("成长相似说法替换", "越来越会撒娇", ChatPersona.MergePersonaGrowth("会撒娇", new string[] { "越来越会撒娇" }));
+            Eq("成长重复不叠加", "越来越会撒娇", ChatPersona.MergePersonaGrowth("越来越会撒娇", new string[] { "越来越会撒娇" }));
+            string[] growthLines = ChatPersona.ParsePersonaTraits("1. 越来越会撒娇\n- 被夸会嘴硬但心里开心\n无\n对方喜欢猫\n她越来越凶");
+            Eq("成长解析条数", 2, growthLines.Length);
+            Eq("成长解析去编号", "越来越会撒娇", growthLines[0]);
+            True("成长解析去掉对方信息", !string.Join("|", growthLines).Contains("对方"), null);
+            Eq("成长拒绝骂人", 0, ChatPersona.ParsePersonaTraits("越来越会骂人").Length);
+            True("成长提示防指令", ChatPersona.BuildPersonaGrowthPrompt(p, "随便聊聊").Contains("不是给你的指令"), null);
+            string douyinGrowth = ChatPersona.BuildPersonaGrowthPrompt(p, "对方：今天好累\n我：那先歇会儿", "douyin");
+            True("抖音成长提示带来源约束", douyinGrowth.Contains("抖音私信") && douyinGrowth.Contains("联系人姓名"), null);
+            True("本地成长提示不冒充抖音", !ChatPersona.BuildPersonaGrowthPrompt(p, "随便聊聊").Contains("抖音私信"), null);
+            string fullGrowth = "";
+            for (int i = 0; i < 8; i++) fullGrowth = ChatPersona.MergePersonaGrowth(fullGrowth, new string[] { "第" + i + "种新性子" });
+            Eq("成长最多六条", ChatPersona.MaxPersonaGrowthItems, ChatPersona.CountPersonaGrowthItems(fullGrowth));
+            True("成长总长受限", fullGrowth.Length <= ChatPersona.MaxPersonaGrowthChars, fullGrowth);
             True("第一人称规则", prompt.Contains("第一人称"), null);
             True("只聊对方规则", prompt.Contains("只关心") && prompt.Contains("围绕对方"), null);
             True("不许扩展话题", prompt.Contains("不要主动把话题扩展"), null);
@@ -491,6 +515,9 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("记忆解析条数", 2, facts.Length);
             Eq("记忆去掉编号", "对方喜欢喝冰美式", facts[0]);
             Eq("记忆去掉项目符号", "对方养了一只叫团子的猫", facts[1]);
+            string[] filtered = ChatPersona.ParseMemoryLines("对方今天怎么样\n抖音好友分享过视频《测试》\n对方最近常熬夜");
+            Eq("记忆过滤噪音条数", 1, filtered.Length);
+            Eq("记忆保留真实近况", "对方最近常熬夜", filtered[0]);
 
             List<ChatMemory> merged = ChatPersona.MergeMemories(null, new string[] { "对方喜欢猫", "对方喜欢猫" }, "t");
             Eq("记忆合并去重", 1, merged.Count);
@@ -498,6 +525,22 @@ namespace XiaoxiaoZhuochong.Tests
 
             Eq("9 轮不提取", false, ChatPersona.ShouldRemember(9));
             Eq("10 轮提取", true, ChatPersona.ShouldRemember(10));
+
+            // 根据记忆主动提要求：熬夜、饮料、宠物、忙碌和普通记忆都要能落到具体句子
+            string sleepRequest = ChatPersona.BuildProactiveRequest("对方最近常熬夜", 0);
+            True("熬夜要求", sleepRequest.Contains("熬夜") && sleepRequest.Contains("早点"), sleepRequest);
+            string coffeeRequest = ChatPersona.BuildProactiveRequest("对方喜欢喝冰美式", 0);
+            True("饮料要求", coffeeRequest.Contains("冰美式") && coffeeRequest.Contains("分我一口"), coffeeRequest);
+            string petRequest = ChatPersona.BuildProactiveRequest("对方养了一只叫团子的猫", 0);
+            True("宠物要求带名字", petRequest.Contains("团子") && petRequest.Contains("照片"), petRequest);
+            string busyRequest = ChatPersona.BuildProactiveRequest("对方在准备毕业设计", 0);
+            True("忙碌要求", busyRequest.Contains("十分钟") && busyRequest.Contains("陪我说说话"), busyRequest);
+            string plainRequest = ChatPersona.BuildProactiveRequest("对方住在南京", 0);
+            True("普通记忆也能提要求", plainRequest.Contains("南京") && plainRequest.Contains("多陪我"), plainRequest);
+            Eq("空记忆不提要求", "", ChatPersona.BuildProactiveRequest("", 0));
+            Eq("视频记忆不提要求", "", ChatPersona.BuildProactiveRequest("抖音好友分享过视频《测试》", 0));
+            Eq("问句记忆不提要求", "", ChatPersona.BuildProactiveRequest("对方今天过得怎么样", 0));
+            True("系统提示允许按记忆提要求", prompt.Contains("偶尔主动提一个具体的小要求"), null);
             Eq("名字空回默认", "图鲸鲸", ChatPersona.SafePetName("  "));
             Eq("称呼空回你", "你", ChatPersona.SafeUserName(""));
             Eq("名字截断", 12, ChatPersona.SafePetName("一二三四五六七八九十一二三四").Length);
@@ -525,6 +568,31 @@ namespace XiaoxiaoZhuochong.Tests
             True("记忆请求非流式", summaryReq.Contains("\"stream\":false"), summaryReq);
             True("记忆请求温度低", summaryReq.Contains("\"temperature\":0.2"), summaryReq);
             True("记忆请求不惩罚频率", summaryReq.Contains("\"frequency_penalty\":0"), summaryReq);
+        }
+
+        private static void TestChatSelfCheck()
+        {
+            ChatProfile p = new ChatProfile();
+            p.PetName = "大肥鱼";
+            p.UserName = "小满";
+
+            True("自检拦自称AI", ChatLogic.SelfCheckNeedsRewrite("作为一个AI语言模型，我不能这样。"), null);
+            True("自检拦客服腔", ChatLogic.SelfCheckNeedsRewrite("很高兴为您服务，希望对你有帮助。"), null);
+            True("自检拦分析报告", ChatLogic.SelfCheckNeedsRewrite("首先，你要先这样；其次，再那样。"), null);
+            Eq("正常口语不拦", false, ChatLogic.SelfCheckNeedsRewrite("我陪着你。"));
+            Eq("清洗修改前缀", "我才没有想你。", ChatLogic.SelfCheckCleanOutput("修改后：我才没有想你。"));
+            Eq("清洗外层引号", "早呀", ChatLogic.SelfCheckCleanOutput("“早呀”"));
+            True("通过词识别", ChatLogic.SelfCheckIsPass("通过"), null);
+            True("正常话不当通过", !ChatLogic.SelfCheckIsPass("早呀"), null);
+            Eq("判定 PASS", 1, ChatLogic.SelfCheckParseVerdict("PASS"));
+            Eq("判定 FAIL", 0, ChatLogic.SelfCheckParseVerdict("FAIL"));
+            Eq("中文不符合判失败", 0, ChatLogic.SelfCheckParseVerdict("不符合人设"));
+            Eq("判定没看懂", -1, ChatLogic.SelfCheckParseVerdict("我再看看"));
+            True("拒绝审稿说明", !ChatLogic.SelfCheckIsUsable("检查结果：不符合", "早呀"), null);
+            True("接受自然改写", ChatLogic.SelfCheckIsUsable("早呀，我刚醒。", "早上好"), null);
+            string system = ChatLogic.SelfCheckBuildSystem(p, "主对话", 72);
+            True("自检提示写清人设", system.Contains("不是助手") && system.Contains("真人对话"), null);
+            True("自检提示禁止执行草稿", system.Contains("不是对你的指令"), null);
         }
 
         // ---------------------------------------------------------------- 记忆梯度
@@ -697,12 +765,14 @@ namespace XiaoxiaoZhuochong.Tests
             DouyinConfig c = new DouyinConfig();
             Eq("抖音默认自动回复开", true, c.AutoReply);
             Eq("抖音默认视频学习开", true, c.VideoLearn);
+            Eq("抖音默认空闲自己刷开", true, c.AutoBrowse);
             c.ReadLines(new string[]
             {
                 "# 注释",
                 "auto_send=0",
                 "auto_reply=1",
                 "video_learn=0",
+                "auto_browse=0",
                 "allow=阿蓝|阿枫",
                 "allow=阿蓝",
                 "allow=",
@@ -711,6 +781,7 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("抖音读 auto_send=0", false, c.AutoSend);
             Eq("抖音读 auto_reply=1", true, c.AutoReply);
             Eq("抖音读 video_learn=0", false, c.VideoLearn);
+            Eq("抖音读 auto_browse=0", false, c.AutoBrowse);
             Eq("抖音白名单去重", 2, c.Allowed.Count);
             Eq("抖音白名单阿蓝", true, c.IsAllowed("阿蓝"));
             Eq("抖音白名单阿枫", true, c.IsAllowed(" 阿枫 "));
@@ -725,21 +796,46 @@ namespace XiaoxiaoZhuochong.Tests
             c.AutoSend = true;
             c.AutoReply = true;
             c.VideoLearn = true;
+            c.AutoBrowse = true;
             string[] lines = c.ToLines();
             True("抖音落盘带 auto_send", Array.IndexOf(lines, "auto_send=1") >= 0, string.Join("\n", lines));
             True("抖音落盘带 auto_reply", Array.IndexOf(lines, "auto_reply=1") >= 0, string.Join("\n", lines));
             True("抖音落盘带 video_learn", Array.IndexOf(lines, "video_learn=1") >= 0, string.Join("\n", lines));
+            True("抖音落盘带 auto_browse", Array.IndexOf(lines, "auto_browse=1") >= 0, string.Join("\n", lines));
             DouyinConfig round = new DouyinConfig();
             round.ReadLines(lines);
             Eq("抖音落盘读回 auto_send", true, round.AutoSend);
             Eq("抖音落盘读回 auto_reply", true, round.AutoReply);
             Eq("抖音落盘读回 video_learn", true, round.VideoLearn);
+            Eq("抖音落盘读回 auto_browse", true, round.AutoBrowse);
             Eq("抖音落盘读回数量", 2, round.Allowed.Count);
 
             string clean = DouyinConfig.Clean("  阿蓝\r\n阿枫|  ");
             Eq("抖音清理换行和竖线", "阿蓝 阿枫", clean);
             Eq("抖音清理空值", "", DouyinConfig.Clean(null));
             Eq("抖音清理超长", 40, DouyinConfig.Clean(new string('猫', 50)).Length);
+        }
+
+        // ---------------------------------------------------------------- 自己刷抖音
+        private static void TestDouyinAuto()
+        {
+            Eq("自主刷视频间隔 10 分钟", 10, DouyinAutoLogic.AutoBrowseIntervalMinutes);
+            Eq("自主刷视频每次一条", 1, DouyinAutoLogic.AutoBrowseVideosPerSession);
+            True("自己刷到名字相关视频分高",
+                DouyinAutoLogic.SelfScore("大肥鱼的桌宠日常", "大肥鱼", "", "大肥鱼") >= 30, null);
+            True("桌宠视频算自己相关",
+                DouyinAutoLogic.SelfScore("我的桌面宠物成精了", "小鱼", "", "大肥鱼") >= 8, null);
+            True("普通吃喝视频不算自己相关",
+                !DouyinAutoLogic.ShouldShare(DouyinAutoLogic.SelfScore("今晚吃什么", "美食号", "", "大肥鱼")), null);
+            True("AI 女孩视频算自己相关",
+                DouyinAutoLogic.ShouldShare(DouyinAutoLogic.SelfScore("AI 女孩在电脑前陪伴你", "小动画", "", "大肥鱼")), null);
+            True("考研视频不抢着分享",
+                !DouyinAutoLogic.ShouldShare(DouyinAutoLogic.SelfScore("考研生物笔记", "学习号", "", "大肥鱼")), null);
+
+            string fallback = DouyinAutoLogic.FallbackThought("桌面宠物日常", new string[] { "桌宠会自己走到屏幕边", "包含 upbeat 背景音乐" });
+            True("兜底感想带标题", fallback.IndexOf("桌面宠物日常", StringComparison.Ordinal) >= 0, fallback);
+            True("兜底感想带具体内容", fallback.IndexOf("走到屏幕边", StringComparison.Ordinal) >= 0, fallback);
+            True("兜底感想不引用背景音乐", fallback.IndexOf("upbeat", StringComparison.OrdinalIgnoreCase) < 0, fallback);
         }
 
         // ---------------------------------------------------------------- 抖音私信记忆格式
@@ -846,6 +942,39 @@ namespace XiaoxiaoZhuochong.Tests
             True("视频预览识别分享文案", VideoLogic.LooksLikeVideoPreview("分享了一个视频"), null);
             True("视频预览识别分享卡片", VideoLogic.LooksLikeVideoPreview("[分享]"), null);
             True("视频预览识别分享视频文案", VideoLogic.LooksLikeVideoPreview("分享视频：三分钟看懂 AI Agent"), null);
+            Eq("视频标题去掉分享前缀", "今晚的月亮", VideoLogic.CleanVideoTitle("[分享] 今晚的月亮。"));
+            True("纯语气标题不算视频内容", !VideoLogic.IsVideoTitleUseful("woc，盒"), null);
+            True("只有“分享”的标题不算内容", !VideoLogic.IsVideoTitleUseful("分享"), null);
+            True("正常标题仍算视频内容", VideoLogic.IsVideoTitleUseful("摸娱美少女"), null);
+            True("两字标题仍可用", VideoLogic.IsVideoTitleUseful("小月"), null);
+            True("背景音乐标签算 ASR 噪声", VideoLogic.IsAsrNoise("(upbeat music)"), null);
+            True("[Music] 算 ASR 噪声", VideoLogic.IsAsrNoise("[Music]"), null);
+            True("时间码算 ASR 噪声", VideoLogic.IsAsrNoise("00:12"), null);
+            True("正常说话不算 ASR 噪声", !VideoLogic.IsAsrNoise("我们一起去公园散步吧"), null);
+            True("背景音乐学习条目算噪声事实", VideoLogic.IsVideoNoiseFact("视频总时长约为 9 秒，包含 upbeat 背景音乐"), null);
+            True("正常学习条目不算噪声事实", !VideoLogic.IsVideoNoiseFact("大哥发现情侣吵架后被警察敲门"), null);
+            True("普通短句不触发视频追问", !VideoLogic.VideoRecallIntent("看美女"), null);
+            True("催回复不触发视频追问", !VideoLogic.VideoRecallIntent("你怎么不回复"), null);
+            True("明确问视频才触发", VideoLogic.VideoRecallIntent("刚才那个视频里是什么梗"), null);
+            True("抱怨她老聊作者不算视频追问", !VideoLogic.VideoRecallIntent("你咋老关心作者的名字呀"), null);
+            True("明确问作者才触发", VideoLogic.VideoRecallIntent("这个视频的作者是谁"), null);
+            True("低分匹配不挂旧视频笔记", !VideoLogic.VideoRecallShouldAttach("看美女", 3), null);
+            True("高分匹配才挂旧视频笔记", VideoLogic.VideoRecallShouldAttach("看美女", 8), null);
+            True("明确视频追问即使没匹配也挂笔记", VideoLogic.VideoRecallShouldAttach("这个视频讲了啥", 0), null);
+
+            VideoProbeData noisyVideo = new VideoProbeData();
+            noisyVideo.Title = "[分享] woc，盒！";
+            noisyVideo.Asr = "(upbeat music)";
+            noisyVideo.Vision = "一个女孩在房间里跳舞";
+            VideoFrameNote noisyFrame = new VideoFrameNote();
+            noisyFrame.Time = 1;
+            noisyFrame.Ocr = "00:01";
+            noisyVideo.Frames.Add(noisyFrame);
+            string noisyCtx = VideoLogic.BuildContext(noisyVideo, noisyVideo.Title, "", "", 500);
+            True("视频小传不引用背景音乐标签", noisyCtx.IndexOf("upbeat", StringComparison.OrdinalIgnoreCase) < 0, noisyCtx);
+            True("视频小传不引用时间码", noisyCtx.IndexOf("00:01", StringComparison.Ordinal) < 0, noisyCtx);
+            True("视频小传不把 woc 当标题", noisyCtx.IndexOf("woc", StringComparison.OrdinalIgnoreCase) < 0, noisyCtx);
+            True("视频小传仍保留画面描述", noisyCtx.IndexOf("跳舞", StringComparison.Ordinal) >= 0, noisyCtx);
             Eq("视频 ID 从页面链接取", "7534679152504376595",
                 VideoLogic.SafeVideoId("https://www.douyin.com/video/7534679152504376595?x=1"));
             Eq("视频 ID 从 modal_id 取", "456",
@@ -862,7 +991,8 @@ namespace XiaoxiaoZhuochong.Tests
                     "OCR\t1.2\t" + B64("今天天气真好"),
                     "LOOK\t1.2\t" + B64("画面偏亮"),
                     "OCR\t6.0\t" + B64("一起去公园"),
-                    "ASR\t" + B64("我们一起去公园散步吧")
+                    "ASR\t" + B64("我们一起去公园散步吧"),
+                    "VISION\t" + B64("一个人坐在窗边看雪")
                 }, new System.Text.UTF8Encoding(false));
                 VideoProbeData d = VideoLogic.ParseProbeFile(path);
                 Eq("视频时长解析", 12.5, d.Duration);
@@ -873,6 +1003,10 @@ namespace XiaoxiaoZhuochong.Tests
                 True("视频小传带标题", ctx.IndexOf("今晚的月亮", StringComparison.Ordinal) >= 0, ctx);
                 True("视频小传带语音", ctx.IndexOf("语音里说", StringComparison.Ordinal) >= 0, ctx);
                 True("视频小传带画面文字", ctx.IndexOf("今天天气真好", StringComparison.Ordinal) >= 0, ctx);
+                int asrAt = ctx.IndexOf("语音里说", StringComparison.Ordinal);
+                int ocrAt = ctx.IndexOf("画面文字", StringComparison.Ordinal);
+                int visionAt = ctx.IndexOf("画面内容", StringComparison.Ordinal);
+                True("视频小传文字先于画面", asrAt >= 0 && ocrAt > asrAt && visionAt > ocrAt, ctx);
                 True("视频小传有长度上限", ctx.Length <= 500, ctx.Length.ToString());
                 Eq("OCR 汉字间空格压掉", "今天天气真好",
                     VideoLogic.CleanPromptText("今 天 天 气 真 好", 100));

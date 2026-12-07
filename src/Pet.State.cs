@@ -543,6 +543,8 @@ namespace XiaoxiaoZhuochong
             if (state != St.Idle) return false;
             if (dragging) return false;
             if (IsChatOpen()) return false;
+            if (autoDouyinBusy) return false;
+            if (chatBusy || memoryBusy || personaBusy) return false;
             return true;
         }
 
