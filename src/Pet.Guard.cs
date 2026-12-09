@@ -126,12 +126,13 @@ namespace XiaoxiaoZhuochong
         private string StatusText()
         {
             long mem = 0;
-            try { using (Process p = Process.GetCurrentProcess()) mem = p.WorkingSet64 / (1024 * 1024); }
+            try { using (Process p = Process.GetCurrentProcess()) mem = p.PrivateMemorySize64 / (1024 * 1024); }
             catch { }
             double minutes = Math.Max(0.0, (now - startedAt).TotalSeconds) / 60.0;
             return AppInfo.Version + " · 运行 " + minutes.ToString("0") + " 分钟 · 内存 " + mem + " MB · 帧耗时 "
                 + (tickCostMsEma < 0 ? 0.0 : tickCostMsEma).ToString("0.0") + " ms · 异常 "
-                + errorTotal + " 次 · 素材 " + frames.Count + " 帧" + (degraded ? " · 已降级" : "");
+                + errorTotal + " 次 · 素材 " + frames.Count + " 帧" + (degraded ? " · 已降级" : "")
+                + SoftCloseStatusText();
         }
 
         private void ReportMetrics()
@@ -139,7 +140,7 @@ namespace XiaoxiaoZhuochong
             if (!DebugOn || now < nextMetricsAt) return;
             nextMetricsAt = now.AddSeconds(60);
             long mem = 0;
-            try { using (Process p = Process.GetCurrentProcess()) mem = p.WorkingSet64 / (1024 * 1024); }
+            try { using (Process p = Process.GetCurrentProcess()) mem = p.PrivateMemorySize64 / (1024 * 1024); }
             catch { }
             Log("metrics mem=" + mem + "MB tickAvg=" + (tickCostMsEma < 0 ? 0 : tickCostMsEma).ToString("0.00")
                 + "ms tickMax=" + tickCostMsMax.ToString("0.00") + "ms particlesPeak=" + particlesPeak

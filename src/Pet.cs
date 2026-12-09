@@ -102,7 +102,8 @@ namespace XiaoxiaoZhuochong
         private double frameAspect = 0.603;   // 帧画布宽高比，启动时按 idle 帧实际尺寸修正
 
         private Settings cfg = new Settings();
-        private readonly Dictionary<string, BitmapImage> frames = new Dictionary<string, BitmapImage>();
+        private readonly LruCache<string, BitmapImage> frames =
+            new LruCache<string, BitmapImage>(FrameCacheMaxCount, FrameCacheMaxBytes, FrameWeight);
         private BitmapImage puff;      // 云朵/热气用的软光斑
         private readonly Dictionary<string, Rect> frameBox = new Dictionary<string, Rect>();
         private readonly Random rnd = new Random();
@@ -346,6 +347,7 @@ private double hungerBase = 22.0;
             VisionEngine.PreferredMmproj = cfg.VisionMmproj ?? "";
             VisionEngine.GpuLayers = cfg.VisionGpuLayers;
             VisionEngine.MaxFrames = cfg.VisionMaxFrames;
+            historyWriter = new AsyncTextFileWriter("pet-history", delegate(string s) { Log(s); });
             InitChatData();
             LoadFrames();
             LoadPuff();
@@ -469,6 +471,7 @@ private double hungerBase = 22.0;
             ClampToScreen();
             if (AffTier() == 0) GoCorner(false);      // 抗拒期只在右下角蹲着
             BuildTray();
+            StartMemoryGuard();
             DouyinStartupAsync();
             if (AffTier() == 0)
                 Say("……哼。", 4.0);
@@ -498,6 +501,7 @@ private double hungerBase = 22.0;
             closingApp = true;
             HideChat();
             StopAutoDouyin();
+            StopMemoryGuard();
             StopDouyinMonitor();
             AiEngine.Stop();            // 把 llama-server 一起带走，别留后台进程
             VisionEngine.Stop();        // 视觉模型也是按需起的，退出时一起收掉
@@ -505,6 +509,7 @@ private double hungerBase = 22.0;
             cfg.Y = Top;
             FlushCfg();                 // 退出前把防抖中的改动立刻落盘
             FlushLog();
+            if (historyWriter != null) historyWriter.Dispose();
             if (notify != null) { notify.Visible = false; notify.Dispose(); notify = null; }
         }
 
@@ -513,6 +518,7 @@ private double hungerBase = 22.0;
             closingApp = true;
             HideChat();
             StopAutoDouyin();
+            StopMemoryGuard();
             StopDouyinMonitor();
             AiEngine.Stop();
             VisionEngine.Stop();
@@ -520,6 +526,7 @@ private double hungerBase = 22.0;
             cfg.Y = Top;
             FlushCfg();
             FlushLog();
+            if (historyWriter != null) historyWriter.Dispose();
             if (notify != null) { notify.Visible = false; notify.Dispose(); }
             System.Windows.Application.Current.Shutdown();
         }
@@ -719,6 +726,8 @@ private double hungerBase = 22.0;
         private void Tick(object sender, EventArgs e)
         {
             if (degraded) return;       // 降级后定时器已停，这里只是双保险
+            MaybeRunMaintenance();       // 即使收进托盘也按 6 小时做一次记忆归档/临时文件清理
+            UpdateSocialPing();          // 即使收进托盘也要能冒泡；到点会走托盘气泡
 
             long t0 = clock.ElapsedTicks;
 

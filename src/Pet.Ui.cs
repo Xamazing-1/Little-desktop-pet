@@ -393,15 +393,19 @@ namespace XiaoxiaoZhuochong
             if (Top < minTop) Top = minTop;
         }
 
-        // 托盘提示：素材还在读时显示 已加载/需要 的进度，读完显示名字。
-        // 惰性帧（走路/抱狐狸）不计入分母，否则永远显示不满。
+        // 托盘提示：只等 idle 第一帧；其余帧按需加载，不再用“全部素材”做分母，
+        // 否则懒加载后进度会永远停在 20/59。
         private void UpdateTrayTip()
         {
             if (notify == null) return;
-            int need = FrameNames.Length - WalkFrames.Length - ToyFrames.Length;
-            notify.Text = frames.Count >= need
+            if (softClosed)
+            {
+                notify.Text = "小小桌宠 · 内存紧张，先歇一会儿";
+                return;
+            }
+            notify.Text = frames.ContainsKey("idle")
                 ? "小小桌宠 · " + ChatPersona.SafePetName(profile.PetName)
-                : "小小桌宠 · 正在准备素材 " + frames.Count + "/" + need;
+                : "小小桌宠 · 正在准备第一帧";
         }
 
         private void BuildTray()
@@ -705,6 +709,12 @@ namespace XiaoxiaoZhuochong
 
         private void ShowFromTray()
         {
+            if (softClosed)
+            {
+                // 用户主动点托盘就手动唤醒；内存仍然吃紧时，watchdog 会再把她收起来。
+                ExitSoftClose(true, PrivateMemoryBytes(), AvailablePhysicalBytes());
+                return;
+            }
             if (!IsVisible) Show();
             SyncTimerInterval();
             Activate();

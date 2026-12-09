@@ -46,8 +46,40 @@ namespace XiaoxiaoZhuochong
             return w;
         }
 
+        // 帧缓存不是“越多越好”：常驻只保留最近用过的若干帧，长动作整组 Pin 住，动作结束立刻 Unpin。
+        // 48 帧 / 64MB 是屏幕显示尺寸下的上限；超过就按 LRU 淘汰，下一次用到再后台解码。
+        private const int FrameCacheMaxCount = 48;
+        private const long FrameCacheMaxBytes = 64L * 1024 * 1024;
+        // 私有内存超过这个水位、且距上次回收超过 45 秒，才在后台做一次 full GC。
+        // 只按托管堆判断会漏掉 BitmapImage 的 WIC 非托管内存：缓存明明只剩 9MB，进程却还挂着几十 MB。
+        private const long FrameGcPrivateBytes = 150L * 1024 * 1024;
+        private long lastFrameGcTicks;
+
+        // 启动只同步 idle，后台只暖这一小撮最常用的状态；其余全部按状态首次使用时再解码。
+        private static readonly string[] WarmFrames = new string[]
+        {
+            "idle", "idle_blink", "blink", "petting",
+            "pinch_left", "pinch_right", "resist_a", "resist_b", "cling",
+            "sitidle", "sitidle_blink"
+        };
+
+        private static long FrameWeight(string name, BitmapImage bmp)
+        {
+            if (bmp == null || bmp.PixelWidth <= 0 || bmp.PixelHeight <= 0) return 0;
+            return (long)bmp.PixelWidth * bmp.PixelHeight * 4L;
+        }
+
+        private static long PrivateMemoryBytes()
+        {
+            try
+            {
+                using (Process p = Process.GetCurrentProcess()) return p.PrivateMemorySize64;
+            }
+            catch { return 0; }
+        }
+
         // 同步解码只留 idle 一帧：窗口尺寸、宽高比、第一眼画面都靠它，约 25ms；
-        // 其余 58 帧（含眨眼、摸头）全部后台解码，启动主线程不再为 44MB PNG 等 100ms 以上。
+        // 其余常用帧后台解码，长动作帧等到动作前再预取。
         private static readonly string[] SyncFrames = new string[] { "idle" };
 
         private static BitmapImage DecodeFrame(string name, int decodeW)
@@ -141,45 +173,33 @@ namespace XiaoxiaoZhuochong
             }
 
             Log("decodeW=" + decodeW + " sync=" + frames.Count + " px=" + idleImg.PixelWidth + "x" + idleImg.PixelHeight + " ms=" + clock.ElapsedMilliseconds);
-            StartAsyncFrameLoad(decodeW);
+            StartAsyncFrameLoad();
         }
 
-        // 剩下 55 帧后台解码。解码出来的 BitmapImage 已 Freeze，可以安全地跨线程传递；
-        // 字典本身只在 UI 线程写（Dispatcher 回调里合并），所以不需要锁。
-        private void StartAsyncFrameLoad(int decodeW)
+        // 启动后台只暖常用帧；其余状态帧由 SetImage 在第一次需要时单帧补，长动作仍走 PrefetchFrames。
+        private void StartAsyncFrameLoad()
         {
-            string[] names = FrameNames;
-            HashSet<string> already = new HashSet<string>(frames.Keys);   // 后台线程只读这份快照，不碰字典
+            PrefetchFrames(WarmFrames, null);
+        }
+
+        /// <summary>单帧按需解码：状态第一次切过来时先保持当前画面，下一 tick 自动补上。</summary>
+        private void EnsureFrameAsync(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            if (frames.ContainsKey(name) || lazyLoading.Contains(name)) return;
+            lazyLoading.Add(name);
+            int decodeW = FrameDecodeWidth();
             System.Threading.Tasks.Task.Run(delegate
             {
-                BitmapImage[] imgs = new BitmapImage[names.Length];
-                // 后台同样并行，但最多 4 路：55 张同时解码会在 8 核以上机器上堆出很高的瞬时内存。
-                System.Threading.Tasks.ParallelOptions po = new System.Threading.Tasks.ParallelOptions();
-                po.MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount));
-                System.Threading.Tasks.Parallel.For(0, names.Length, po, i =>
-                {
-                    if (already.Contains(names[i])) return;
-                    // 走路 27 帧 + 抱狐狸 12 帧合计约 40MB 解码内存，平时用不到：
-                    // 不随启动一起加载，等这次动作排到点前 4 秒再后台预取（见 UpdateIdleActs）
-                    if (IsLazyGroup(names[i])) return;
-                    imgs[i] = DecodeFrame(names[i], decodeW);
-                });
-                List<KeyValuePair<string, BitmapImage>> done = new List<KeyValuePair<string, BitmapImage>>();
-                for (int i = 0; i < names.Length; i++)
-                {
-                    if (imgs[i] != null) done.Add(new KeyValuePair<string, BitmapImage>(names[i], imgs[i]));
-                }
-                if (done.Count == 0) return;
+                BitmapImage bmp = DecodeFrame(name, decodeW);
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    for (int i = 0; i < done.Count; i++) frames[done[i].Key] = done[i].Value;
-                    UpdateTrayTip();
-                    Log("async frames merged=" + done.Count + " total=" + frames.Count + " ms=" + clock.ElapsedMilliseconds);
-                    // 素材缺帧不是致命错误：缺的帧继续用当前/idle 顶着，但要留一条能被定位的记录
-                    int missing = FrameNames.Length - frames.Count;
-                    if (missing > 0)
+                    lazyLoading.Remove(name);
+                    if (bmp != null)
                     {
-                        LogThrottled("missing-frames", "warn 缺帧 " + missing + " 张，相关动作会用 idle 兜底", 60.0);
+                        frames[name] = bmp;
+                        Log("frame on demand " + name + " total=" + frames.Count);
+                        UpdateTrayTip();
                     }
                 }));
             });
@@ -305,15 +325,6 @@ namespace XiaoxiaoZhuochong
 
         // -------------------------------------------------------- 按需加载
 
-        // 这两组帧只在特定动作里用：走路 27 帧、抱狐狸 12 帧。启动不加载，动作前预取、动作后释放。
-        private static bool IsLazyGroup(string name)
-        {
-            return name.StartsWith("walk_", StringComparison.Ordinal)
-                || name.StartsWith("toy_", StringComparison.Ordinal)
-                || name.StartsWith("sit_", StringComparison.Ordinal)
-                || name.StartsWith("up_", StringComparison.Ordinal);
-        }
-
         private readonly HashSet<string> lazyLoading = new HashSet<string>();
 
         /// <summary>后台预取一组帧；已经有的、正在解码的都跳过，完成后回 UI 线程并入字典。</summary>
@@ -332,6 +343,8 @@ namespace XiaoxiaoZhuochong
             }
             string[] want = todo.ToArray();
             for (int i = 0; i < want.Length; i++) lazyLoading.Add(want[i]);
+            // 长序列（坐下 60 帧等）整组 Pin 住，防止加载到一半被 LRU 淘汰；动作结束 ReleaseFrames 会 Unpin。
+            if (names.Length > FrameCacheMaxCount - 8) frames.Pin(names);
             int decodeW = FrameDecodeWidth();
             System.Threading.Tasks.Task.Run(delegate
             {
@@ -346,7 +359,8 @@ namespace XiaoxiaoZhuochong
                         lazyLoading.Remove(want[i]);
                         if (imgs[i] != null) frames[want[i]] = imgs[i];
                     }
-                    Log("prefetch " + want.Length + " frames total=" + frames.Count);
+                    Log("prefetch " + want.Length + " frames total=" + frames.Count
+                        + " weight=" + (frames.Weight / (1024 * 1024)) + "MB");
                     UpdateTrayTip();
                     if (done != null) done();
                 }));
@@ -364,18 +378,34 @@ namespace XiaoxiaoZhuochong
                 drop.Add(key);
             }
             if (drop == null) return;
+            frames.Unpin(drop);
             for (int i = 0; i < drop.Count; i++) frames.Remove(drop[i]);
-            Log("release " + prefix + " n=" + drop.Count + " left=" + frames.Count);
+            int trimmed = frames.Trim();
+            Log("release " + prefix + " n=" + drop.Count + " trimmed=" + trimmed
+                + " left=" + frames.Count + " weight=" + (frames.Weight / (1024 * 1024)) + "MB");
             UpdateTrayTip();
-            // 主动回收一次：默认 GC 不会立刻把刚放掉的几十 MB 还给系统，工作集会停在动作峰值上。
-            // 放到后台线程做，避免像以前那样在坐起/站起的切换帧上阻塞十几毫秒。
+            // 只有缓存真的压下来、且工作集明显高于目标时才做一次后台 GC；
+            // 不再每走一次路/抱一次狐狸都强制 full GC，避免抢主线程和 CPU。
+            long cacheBytes = frames.Weight;
             System.Threading.Tasks.Task.Run(delegate
             {
                 try
                 {
-                    GC.Collect(2, GCCollectionMode.Forced, true, true);
-                    GC.WaitForPendingFinalizers();
-                    GC.Collect(2, GCCollectionMode.Forced, true, true);
+                    long managed = GC.GetTotalMemory(false);
+                    long privateBytes = PrivateMemoryBytes();
+                    long ageMs = (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastFrameGcTicks)) / TimeSpan.TicksPerMillisecond;
+                    if ((cacheBytes > FrameCacheMaxBytes || managed > 160L * 1024 * 1024
+                        || privateBytes > FrameGcPrivateBytes)
+                        && ageMs > 45000)
+                    {
+                        Interlocked.Exchange(ref lastFrameGcTicks, DateTime.UtcNow.Ticks);
+                        long beforeMb = privateBytes / (1024 * 1024);
+                        GC.Collect(2, GCCollectionMode.Forced, false, true);
+                        GC.WaitForPendingFinalizers();
+                        long afterMb = PrivateMemoryBytes() / (1024 * 1024);
+                        Log("frame gc private=" + beforeMb + "->" + afterMb + "MB managed="
+                            + (managed / (1024 * 1024)) + "MB");
+                    }
                 }
                 catch { }
             });
@@ -441,7 +471,8 @@ namespace XiaoxiaoZhuochong
                 ApplyImageBox();
                 return;
             }
-            // 这一帧还在后台解码：保持当前画面，不更新 currentFrame，下一帧自然会重试
+            // 这一帧还没解码：先保持当前画面，同时后台补这一张；下一帧自然会重试
+            EnsureFrameAsync(name);
             if (currentFrame.Length == 0 && frames.TryGetValue("idle", out bmp))
             {
                 charImage.Source = bmp;

@@ -25,11 +25,14 @@ $files = @(
     (Join-Path $src "Lines.cs"),
     (Join-Path $src "ChatPersona.cs"),
     (Join-Path $src "ChatLogic.cs"),
+    (Join-Path $src "PerfCore.cs"),
     (Join-Path $src "AskLogic.cs"),
     (Join-Path $src "DouyinConfig.cs"),
     (Join-Path $src "DouyinChatLog.cs"),
     (Join-Path $src "DouyinShareLogic.cs"),
     (Join-Path $src "DouyinAutoLogic.cs"),
+    (Join-Path $src "SocialPingLogic.cs"),
+    (Join-Path $src "MemoryGuardLogic.cs"),
     (Join-Path $src "VideoLogic.cs"),
     (Join-Path $PSScriptRoot "Tests.cs")
 )

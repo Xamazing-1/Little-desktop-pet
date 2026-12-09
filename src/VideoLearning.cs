@@ -469,6 +469,55 @@ namespace XiaoxiaoZhuochong
             return result;
         }
 
+        /// <summary>
+        /// 最近 2~3 条视频见识的短摘要：不要求这句话提到视频，也让她在合适的话题里
+        /// 能想起自己刷到过、分享过或使用者发来的内容；带“不要硬提”的边界。
+        /// </summary>
+        private string VideoLearningRecentDigest(int maxItems)
+        {
+            EnsureVideoLearning();
+            List<LearnedVideo> snapshot;
+            lock (videoLearnGate) snapshot = new List<LearnedVideo>(learnedVideos);
+            if (snapshot.Count == 0) return "";
+            snapshot.Sort(delegate(LearnedVideo a, LearnedVideo b)
+            {
+                return string.Compare(b.LearnedAt ?? "", a.LearnedAt ?? "", StringComparison.Ordinal);
+            });
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append("【最近记下的视频见识】\n");
+            int count = 0;
+            for (int i = 0; i < snapshot.Count && count < Math.Max(1, maxItems); i++)
+            {
+                LearnedVideo n = snapshot[i];
+                if (n == null) continue;
+                string title = VideoLogic.CleanVideoTitle(n.Title);
+                if (title.Length == 0) continue;
+                sb.Append("- ");
+                if (!string.IsNullOrEmpty(n.Source)) sb.Append(n.Source).Append("：");
+                sb.Append("《").Append(VideoLearnTrim(title, 40)).Append("》");
+                string fact = "";
+                if (n.Facts != null)
+                {
+                    for (int k = 0; k < n.Facts.Length; k++)
+                    {
+                        if (VideoLogic.IsVideoNoiseFact(n.Facts[k])) continue;
+                        fact = n.Facts[k];
+                        break;
+                    }
+                }
+                if (fact.Length == 0) fact = n.Context ?? "";
+                fact = VideoLearnTrim(fact, 90);
+                if (fact.Length > 0) sb.Append("：").Append(fact);
+                sb.Append('\n');
+                count++;
+            }
+            if (count == 0) return "";
+            sb.Append("这些是最近刷到、分享过或使用者发来的视频里记下的；只在聊到相关话题时自然提起，不要每句都扯视频，也不要编造没看过的内容。");
+            string result = sb.ToString();
+            return result.Length > 700 ? result.Substring(0, 700) + "…" : result;
+        }
+
         private void VideoLearningClear()
         {
             try

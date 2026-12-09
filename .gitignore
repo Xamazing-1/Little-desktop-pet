@@ -1,5 +1,7 @@
 settings.ini
 settings.ini.bak_v3
+.vs/
+*.user
 data/
 debug.log
 debug.flag

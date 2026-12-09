@@ -72,9 +72,12 @@ namespace XiaoxiaoZhuochong.Tests
             TestMemoryTiers();
             TestDouyinConfig();
             TestDouyinAuto();
+            TestSocialPing();
+            TestMemoryGuard();
             TestDouyinChatLog();
             TestDouyinShare();
             TestVideoLogic();
+            TestPerformanceCore();
 
             Console.WriteLine();
             Console.WriteLine("通过 " + passed + " 项，失败 " + failed.Count + " 项");
@@ -835,7 +838,74 @@ namespace XiaoxiaoZhuochong.Tests
             string fallback = DouyinAutoLogic.FallbackThought("桌面宠物日常", new string[] { "桌宠会自己走到屏幕边", "包含 upbeat 背景音乐" });
             True("兜底感想带标题", fallback.IndexOf("桌面宠物日常", StringComparison.Ordinal) >= 0, fallback);
             True("兜底感想带具体内容", fallback.IndexOf("走到屏幕边", StringComparison.Ordinal) >= 0, fallback);
+
+            // 单条视频收尾：识别、记忆、反应都完成且没停止才允许按 Down。
+            True("下一键三阶段完成", VideoAutoReaderLogic.AllStagesDone(true, true, true, false), null);
+            True("下一键缺识别不切", !VideoAutoReaderLogic.AllStagesDone(false, true, true, false), null);
+            True("下一键缺记忆不切", !VideoAutoReaderLogic.AllStagesDone(true, false, true, false), null);
+            True("下一键缺反应不切", !VideoAutoReaderLogic.AllStagesDone(true, true, false, false), null);
+            True("下一键停止时不切", !VideoAutoReaderLogic.AllStagesDone(true, true, true, true), null);
+            True("空闲 90 秒才允许激活", VideoAutoReaderLogic.ShouldActivate(false, false, false, 90), null);
+            True("聊天时不允许激活", !VideoAutoReaderLogic.ShouldActivate(false, true, false, 999), null);
+            True("调试强制不激活", !VideoAutoReaderLogic.ShouldActivate(true, false, false, 999), null);
             True("兜底感想不引用背景音乐", fallback.IndexOf("upbeat", StringComparison.OrdinalIgnoreCase) < 0, fallback);
+            True("定时分享不再被兴趣分挡住", DouyinAutoLogic.ShouldShareScheduled("今晚吃什么", "https://v.douyin.com/x"), null);
+            True("没有视频 URL 不分享", !DouyinAutoLogic.ShouldShareScheduled("今晚吃什么", ""), null);
+        }
+
+        // ---------------------------------------------------------------- 主动冒泡
+        private static void TestSocialPing()
+        {
+            Eq("主动冒泡间隔 60 分钟", (double)60, (double)SocialPingLogic.SilenceMinutes);
+            DateTime now = new DateTime(2026, 12, 9, 20, 0, 0);
+            True("抖音 60 分钟没消息要冒泡",
+                SocialPingLogic.ShouldPing(now, now.AddMinutes(-60), DateTime.MinValue, false), null);
+            True("抖音 59 分钟不冒泡",
+                !SocialPingLogic.ShouldPing(now, now.AddMinutes(-59), DateTime.MinValue, false), null);
+            True("最近已冒泡会重新计时",
+                !SocialPingLogic.ShouldPing(now, now.AddMinutes(-120), now.AddMinutes(-10), false), null);
+            True("聊天或忙碌时不冒泡",
+                !SocialPingLogic.ShouldPing(now, now.AddMinutes(-120), DateTime.MinValue, true), null);
+            True("下一次冒泡时间", SocialPingLogic.NextPingAt(now, DateTime.MinValue) == now.AddMinutes(60), null);
+
+            string named = SocialPingLogic.BuildMessage("嘉豪", "大肥鱼", 0);
+            True("主动消息带设定称呼", named.IndexOf("嘉豪", StringComparison.Ordinal) >= 0, named);
+            True("主动消息带设定自称", named.IndexOf("大肥鱼", StringComparison.Ordinal) >= 0, named);
+            string noName = SocialPingLogic.BuildMessage("", "大肥鱼", 0);
+            True("没设称呼不出现你，你", noName.IndexOf("你，你", StringComparison.Ordinal) < 0, noName);
+
+            HashSet<string> pool = new HashSet<string>();
+            for (int i = 0; i < SocialPingLogic.MessageCount; i++)
+                pool.Add(SocialPingLogic.BuildMessage("嘉豪", "大肥鱼", i));
+            Eq("主动消息池不重复", (double)SocialPingLogic.MessageCount, (double)pool.Count);
+            foreach (string line in pool)
+            {
+                True("主动消息不自称助手", line.IndexOf("助手", StringComparison.Ordinal) < 0, line);
+                True("主动消息不出现模型", line.IndexOf("模型", StringComparison.Ordinal) < 0, line);
+                True("主动消息不出现程序", line.IndexOf("程序", StringComparison.Ordinal) < 0, line);
+            }
+        }
+
+        // ---------------------------------------------------------------- 内存软关闭
+        private static void TestMemoryGuard()
+        {
+            long mb = 1024L * 1024L;
+            long gb = 1024L * mb;
+            True("进程私有内存过高要软关闭",
+                MemoryGuardLogic.ShouldSoftClose(500 * mb, 8 * gb), null);
+            True("系统可用内存过低要软关闭",
+                MemoryGuardLogic.ShouldSoftClose(100 * mb, 400 * mb), null);
+            True("内存正常不软关闭",
+                !MemoryGuardLogic.ShouldSoftClose(100 * mb, 8 * gb), null);
+            True("低水位可以恢复",
+                MemoryGuardLogic.CanRecover(200 * mb, 2 * gb), null);
+            True("进程内存还高不能恢复",
+                !MemoryGuardLogic.CanRecover(500 * mb, 8 * gb), null);
+            True("系统可用内存不足不能恢复",
+                !MemoryGuardLogic.CanRecover(200 * mb, 900 * mb), null);
+            True("连续三次低水位才恢复",
+                !MemoryGuardLogic.ShouldRecover(MemoryGuardLogic.RecoverStreak - 1)
+                && MemoryGuardLogic.ShouldRecover(MemoryGuardLogic.RecoverStreak), null);
         }
 
         // ---------------------------------------------------------------- 抖音私信记忆格式
@@ -1041,6 +1111,122 @@ namespace XiaoxiaoZhuochong.Tests
             finally
             {
                 try { if (File.Exists(path)) File.Delete(path); } catch { }
+            }
+        }
+
+        private static void TestPerformanceCore()
+        {
+            // LRU：超过条数上限时淘汰最久未用；Pin 住的条目不能被淘汰。
+            LruCache<string, int> lru = new LruCache<string, int>(2, 0,
+                delegate(string k, int v) { return 1; });
+            lru["a"] = 1;
+            lru["b"] = 2;
+            int got;
+            True("LRU 命中 a", lru.TryGetValue("a", out got) && got == 1, null);
+            lru["c"] = 3;
+            Eq("LRU 条数上限", 2, lru.Count);
+            True("LRU 淘汰最久未用的 b", !lru.ContainsKey("b"), null);
+            True("LRU 保留刚用过的 a", lru.ContainsKey("a"), null);
+
+            LruCache<string, byte[]> bytes = new LruCache<string, byte[]>(10, 100,
+                delegate(string k, byte[] v) { return v == null ? 0 : v.Length; });
+            bytes["a"] = new byte[80];
+            bytes["b"] = new byte[30];
+            True("LRU 按字节上限淘汰 a", !bytes.ContainsKey("a"), null);
+            bytes.Pin(new string[] { "c" });
+            bytes["c"] = new byte[80];
+            bytes["d"] = new byte[80];
+            True("LRU Pin 住 c 不被淘汰", bytes.ContainsKey("c"), null);
+            bytes.Unpin(new string[] { "c" });
+            bytes.Trim();
+            True("LRU Unpin 后可按上限回收", bytes.Weight <= 100, "weight=" + bytes.Weight);
+
+            // 轮询：运行中不可重入，失败退避，成功后不会立刻把间隔压到最小。
+            DateTime t0 = new DateTime(2026, 1, 1, 0, 0, 0);
+            AdaptivePollGate gate = new AdaptivePollGate(8000, 60000, 12000);
+            True("Poll 首次可进入", gate.TryBegin(t0), null);
+            True("Poll 运行中不可重入", !gate.TryBegin(t0.AddSeconds(1)), null);
+            gate.End(t0.AddSeconds(1), true, 300, 0);
+            True("Poll 成功后在间隔内不重入", !gate.TryBegin(t0.AddSeconds(2)), null);
+            True("Poll 到点后可进入", gate.TryBegin(gate.NextAt.AddMilliseconds(1)), null);
+            int beforeFail = gate.CurrentIntervalMs;
+            gate.End(t0.AddSeconds(30), false, 2000, 0);
+            True("Poll 失败退避", gate.CurrentIntervalMs > beforeFail,
+                beforeFail + " -> " + gate.CurrentIntervalMs);
+
+            // 提示词：历史按轮数和字符双上限裁剪；记忆只挑相关的少量条目。
+            ChatTurn[] turns = new ChatTurn[20];
+            for (int i = 0; i < turns.Length; i++)
+                turns[i] = new ChatTurn(i % 2 == 0 ? "user" : "assistant", new string('字', 120));
+            ChatTurn[] cut = PromptFilter.TrimHistory(turns, 8, 500);
+            True("History 最多 8 轮", cut.Length <= 8, "len=" + cut.Length);
+            True("History 字符预算", cut.Length == 0 || cut.Length * 120 <= 500 + 120, "len=" + cut.Length);
+            True("History 不以下一方的 assistant 开头", cut.Length == 0 || cut[0].Role == "user", null);
+
+            List<ChatMemory> mems = new List<ChatMemory>();
+            for (int i = 0; i < 80; i++)
+                mems.Add(new ChatMemory("2026-12-07 12:00", "2026-12-07 12:00", null,
+                    "对方喜欢第" + i + "种东西", 0, 1));
+            ChatMemory[] promptMem = PromptFilter.SelectMemories(mems, "我喜欢第 42 种东西", 16, 900);
+            True("Prompt 记忆有上限", promptMem.Length <= 16, "len=" + promptMem.Length);
+            True("Prompt 记忆优先相关项", promptMem.Length > 0 && promptMem[0].Text.Contains("42"), null);
+
+            // 记忆生命周期：重复压缩、过期归档、遗忘池上限。
+            List<ChatMemory> messy = new List<ChatMemory>();
+            for (int i = 0; i < 120; i++)
+                messy.Add(new ChatMemory("2026-12-07 12:00", "2026-10-01 12:00", "2026-10-01 12:00",
+                    "对方喜欢猫", ChatPersona.TierForgotten, 1));
+            List<MemoryArchiveItem> archived;
+            List<ChatMemory> kept = MemoryLifecycle.Maintain(messy, new DateTime(2026, 12, 7, 12, 0, 0),
+                4, 30, 80, out archived);
+            True("Memory 结果不超上限", kept.Count <= 80, "count=" + kept.Count);
+            True("Memory 重复/过期有归档", archived.Count > 0, "archived=" + archived.Count);
+            int forgotten = 0;
+            for (int i = 0; i < kept.Count; i++) if (kept[i].Tier == ChatPersona.TierForgotten) forgotten++;
+            True("Memory 遗忘池不超 4 条", forgotten <= 4, "forgotten=" + forgotten);
+
+            // 异步落盘：调用线程不碰文件，Flush 后内容完整且保序。
+            string adir = Path.Combine(Path.GetTempPath(), "xiaoxiao_async_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(adir);
+            try
+            {
+                string afile = Path.Combine(adir, "history.txt");
+                AsyncTextFileWriter writer = new AsyncTextFileWriter("test-writer", null);
+                for (int i = 0; i < 50; i++) writer.Append(afile, i + "\n");
+                True("AsyncWriter Flush 成功", writer.Flush(3000), null);
+                string[] alines = File.ReadAllLines(afile);
+                Eq("AsyncWriter 行数完整", 50, alines.Length);
+                Eq("AsyncWriter 保序", "49", alines[49]);
+                writer.Dispose();
+                writer.Append(afile, "late\n");
+                True("AsyncWriter Dispose 后忽略追加", writer.Flush(500), null);
+            }
+            finally
+            {
+                try { if (Directory.Exists(adir)) Directory.Delete(adir, true); } catch { }
+            }
+
+            // 临时清理：只删 cut-off 之前的 .tmp，保留新文件与非目标文件。
+            string dir = Path.Combine(Path.GetTempPath(), "xiaoxiao_janitor_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string old = Path.Combine(dir, "old.tmp");
+                string fresh = Path.Combine(dir, "fresh.tmp");
+                string keep = Path.Combine(dir, "keep.txt");
+                File.WriteAllText(old, "old");
+                File.WriteAllText(fresh, "fresh");
+                File.WriteAllText(keep, "keep");
+                File.SetLastWriteTime(old, DateTime.Now.AddDays(-3));
+                TempCleanupResult r = TempJanitor.Cleanup(dir, new string[] { "*.tmp" }, null,
+                    DateTime.Now.AddDays(-1), 10);
+                Eq("Janitor 删除旧 tmp", 1, r.Files);
+                True("Janitor 保留新 tmp", File.Exists(fresh), null);
+                True("Janitor 不删非目标", File.Exists(keep), null);
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
             }
         }
 

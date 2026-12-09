@@ -27,12 +27,15 @@ namespace XiaoxiaoZhuochong
         private readonly object memoryGate = new object();
         private readonly object memoryFileGate = new object();
         private string dataDir, profilePath, memoryPath, historyPath, corePath;
-        private string memoryDir, summaryPath, fullDir;
+        private string memoryDir, summaryPath, fullDir, archivePath;
         private bool dataReady;
         private bool memoryBusy;
         private bool personaBusy;
+        private int memoryMaintenanceBusy;
+        private DateTime nextMemoryMaintenanceAt = DateTime.MinValue;
         private volatile int personaVersion;
         private readonly object profileGate = new object();
+        private AsyncTextFileWriter historyWriter;
         private bool onboarding;
         private int onboardStep = -1;
         private string editField;          // "name" / "user" / "persona"
@@ -49,6 +52,7 @@ namespace XiaoxiaoZhuochong
                 memoryDir = Path.Combine(dataDir, "memory");
                 summaryPath = Path.Combine(memoryDir, "summary.md");
                 fullDir = Path.Combine(memoryDir, "full");
+                archivePath = Path.Combine(memoryDir, "archive.md");
                 if (!Directory.Exists(dataDir)) Directory.CreateDirectory(dataDir);
                 dataReady = true;
                 LoadProfile();
@@ -56,6 +60,7 @@ namespace XiaoxiaoZhuochong
                 LoadChatHistory();
                 EnsureCoreCard();
                 EnsureLayeredMemory();
+                nextMemoryMaintenanceAt = DateTime.Now.AddHours(6);
             }
             catch (Exception ex)
             {
@@ -160,15 +165,25 @@ namespace XiaoxiaoZhuochong
             try { lines = ReadAllLinesRetry(memoryPath); }
             catch { return; }
             DateTime now = DateTime.Now;
+            List<ChatMemory> loaded = new List<ChatMemory>();
             for (int i = 0; i < lines.Length; i++)
             {
                 ChatMemory m = ChatPersona.ParseMemoryLine(lines[i], now);
-                if (m != null) memories.Add(m);
+                if (m != null) loaded.Add(m);
             }
-            while (memories.Count > ChatPersona.MaxMemories) memories.RemoveAt(0);
-            ChatPersona.AdvanceMemories(memories, now, new Random());
+            List<MemoryArchiveItem> archived;
+            loaded = MemoryLifecycle.Maintain(loaded, now,
+                MemoryLifecycle.DefaultForgottenKeep, MemoryLifecycle.DefaultForgottenRetentionDays,
+                ChatPersona.MaxMemories, out archived);
+            lock (memoryGate)
+            {
+                memories.Clear();
+                memories.AddRange(loaded);
+            }
+            ArchiveMemories(archived);
             // 启动时把过期、降级、清理后的状态写回，避免每次启动都重新算一遍
             SaveMemories();
+            Log("memory load active=" + loaded.Count + " archived=" + (archived == null ? 0 : archived.Count));
         }
 
         private void SaveMemories()
@@ -199,6 +214,90 @@ namespace XiaoxiaoZhuochong
         private ChatMemory[] MemorySnapshot()
         {
             lock (memoryGate) return memories.ToArray();
+        }
+
+        /// <summary>把从 active 列表移出的记忆追加到 data\memory\archive.md；归档自身也去重+限行。</summary>
+        private void ArchiveMemories(List<MemoryArchiveItem> items)
+        {
+            if (items == null || items.Count == 0 || string.IsNullOrEmpty(archivePath)) return;
+            lock (memoryFileGate)
+            {
+                try
+                {
+                    if (!Directory.Exists(memoryDir)) Directory.CreateDirectory(memoryDir);
+                    List<string> lines = new List<string>();
+                    if (File.Exists(archivePath))
+                    {
+                        try { lines.AddRange(ReadAllLinesRetry(archivePath)); }
+                        catch { }
+                    }
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        string line = MemoryLifecycle.FormatArchiveLine(items[i], DateTime.Now);
+                        if (!string.IsNullOrEmpty(line)) lines.Add(line);
+                    }
+                    MemoryLifecycle.CompactArchiveLines(lines, MemoryLifecycle.ArchiveMaxLines);
+                    List<string> output = new List<string>();
+                    output.Add("# 小小桌宠 · 记忆归档（不注入提示词，只用于追查/腾空间）");
+                    output.Add("# 时间\t原因\t最近提到\t第一次\t进入本级\t梯度\t次数\t正文");
+                    output.AddRange(lines);
+                    string tmp = archivePath + ".tmp";
+                    File.WriteAllLines(tmp, output.ToArray(), new UTF8Encoding(false));
+                    if (File.Exists(archivePath)) File.Delete(archivePath);
+                    File.Move(tmp, archivePath);
+                    Log("memory archived=" + items.Count + " lines=" + lines.Count);
+                }
+                catch (Exception ex) { Log("memory archive fail " + ex.Message); }
+            }
+        }
+
+        private void ArchiveRemoved(IList<ChatMemory> before, IList<ChatMemory> after, string reason)
+        {
+            if (before == null || before.Count == 0) return;
+            HashSet<ChatMemory> kept = new HashSet<ChatMemory>();
+            if (after != null)
+                for (int i = 0; i < after.Count; i++) if (after[i] != null) kept.Add(after[i]);
+            List<MemoryArchiveItem> removed = new List<MemoryArchiveItem>();
+            for (int i = 0; i < before.Count; i++)
+            {
+                ChatMemory m = before[i];
+                if (m != null && !kept.Contains(m)) removed.Add(new MemoryArchiveItem(reason, m));
+            }
+            ArchiveMemories(removed);
+        }
+
+        /// <summary>每 6 小时检查一次：过期遗忘、超量、重复条目归档；后台线程，不占 UI。</summary>
+        private void MaybeMaintainMemories()
+        {
+            if (!dataReady || memoryBusy) return;
+            DateTime now = DateTime.Now;
+            if (nextMemoryMaintenanceAt == DateTime.MinValue) { nextMemoryMaintenanceAt = now.AddHours(6); return; }
+            if (now < nextMemoryMaintenanceAt) return;
+            if (Interlocked.CompareExchange(ref memoryMaintenanceBusy, 1, 0) != 0) return;
+            nextMemoryMaintenanceAt = now.AddHours(6);
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                try
+                {
+                    ChatMemory[] snap = MemorySnapshot();
+                    List<MemoryArchiveItem> archived;
+                    List<ChatMemory> kept = MemoryLifecycle.Maintain(snap, DateTime.Now,
+                        MemoryLifecycle.DefaultForgottenKeep,
+                        MemoryLifecycle.DefaultForgottenRetentionDays,
+                        ChatPersona.MaxMemories, out archived);
+                    lock (memoryGate)
+                    {
+                        memories.Clear();
+                        memories.AddRange(kept);
+                    }
+                    SaveMemories();
+                    ArchiveMemories(archived);
+                    EnsureLayeredMemory();
+                    Log("memory maintain active=" + kept.Count + " archived=" + (archived == null ? 0 : archived.Count));
+                }
+                catch (Exception ex) { Log("memory maintain fail " + ex.Message); }
+                finally { Interlocked.Exchange(ref memoryMaintenanceBusy, 0); }
+            });
         }
 
         // ------------------------------------------------------------ L0 核心卡
@@ -496,19 +595,28 @@ namespace XiaoxiaoZhuochong
                 if (facts.Length > 0)
                 {
                     string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-                    List<ChatMemory> merged = ChatPersona.MergeMemories(MemorySnapshot(), facts, now);
+                    ChatMemory[] before = MemorySnapshot();
+                    List<ChatMemory> merged = ChatPersona.MergeMemories(before, facts, now);
+                    List<MemoryArchiveItem> archived;
+                    merged = MemoryLifecycle.Maintain(merged, DateTime.Now,
+                        MemoryLifecycle.DefaultForgottenKeep,
+                        MemoryLifecycle.DefaultForgottenRetentionDays,
+                        ChatPersona.MaxMemories, out archived);
                     lock (memoryGate)
                     {
                         memories.Clear();
                         memories.AddRange(merged);
                     }
                     SaveMemories();
+                    ArchiveRemoved(before, merged, "提取合并时淘汰");
+                    ArchiveMemories(archived);
                     EnsureLayeredMemory();
                     Log("memory +" + facts.Length + " total=" + merged.Count
                         + " 7d=" + ChatPersona.CountTier(merged, ChatPersona.TierSevenDay)
                         + " 15d=" + ChatPersona.CountTier(merged, ChatPersona.TierFifteenDay)
                         + " perm=" + ChatPersona.CountTier(merged, ChatPersona.TierPermanent)
-                        + " forgot=" + ChatPersona.CountTier(merged, ChatPersona.TierForgotten));
+                        + " forgot=" + ChatPersona.CountTier(merged, ChatPersona.TierForgotten)
+                        + " archived=" + (archived == null ? 0 : archived.Count));
                 }
                 profile.TurnsSinceMemory = 0;
                 SaveProfile();
@@ -670,7 +778,10 @@ namespace XiaoxiaoZhuochong
             try
             {
                 string text = turn.Content.Replace("\r", " ").Replace("\n", " ").Replace("\t", " ");
-                File.AppendAllText(historyPath, turn.Role + "\t" + text + Environment.NewLine, new UTF8Encoding(false));
+                if (historyWriter != null)
+                    historyWriter.Append(historyPath, turn.Role + "\t" + text + Environment.NewLine);
+                else
+                    File.AppendAllText(historyPath, turn.Role + "\t" + text + Environment.NewLine, new UTF8Encoding(false));
             }
             catch (Exception ex) { Log("history append fail " + ex.Message); }
         }
@@ -680,6 +791,7 @@ namespace XiaoxiaoZhuochong
             if (!dataReady) return;
             try
             {
+                if (historyWriter != null) historyWriter.Flush(3000);
                 List<string> lines = new List<string>();
                 lines.Add("# 小小桌宠 · 最近聊天记录（清除聊天记录会删掉）");
                 int start = Math.Max(0, chatHistory.Count - 60);
@@ -843,6 +955,7 @@ namespace XiaoxiaoZhuochong
             personaVersion++;
             SaveProfile();
             StopDouyinMonitor();
+            if (historyWriter != null) historyWriter.Flush(3000);
             try { if (File.Exists(historyPath)) File.Delete(historyPath); } catch { }
             try { if (File.Exists(memoryPath)) File.Delete(memoryPath); } catch { }
             try { if (File.Exists(corePath)) File.Delete(corePath); } catch { }
@@ -878,7 +991,8 @@ namespace XiaoxiaoZhuochong
                 }
             }
             catch { }
-            Say("缓存清掉啦，一共 " + n + " 个临时文件。", 5.0);
+            int extra = CleanTempFilesOnce(DateTime.Now.AddDays(-1)).Total;
+            Say("缓存清掉啦，一共 " + (n + extra) + " 个临时文件。", 5.0);
         }
 
         private void ResetProfile()

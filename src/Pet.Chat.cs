@@ -257,6 +257,7 @@ namespace XiaoxiaoZhuochong
             string text = (chatInput.Text ?? "").Trim();
             if (text.Length == 0) return;
             if (text.Length > ChatLogic.MaxUserChars) text = text.Substring(0, ChatLogic.MaxUserChars);
+            MarkUserChatActivity();
 
             chatInput.Clear();
             // 初次设定 / 改名字 / 改称呼 / 改人设：这一句只填档案，不送对话
@@ -338,7 +339,8 @@ namespace XiaoxiaoZhuochong
             // 后台线程不能碰控件，气泡更新交回 UI 线程
             PostChat(delegate { Say("（我再想想…）", 20.0); });
 
-            ChatTurn[] history = ChatLogic.TrimHistory(chatHistory.ToArray(), ChatLogic.MaxHistoryTurns);
+            ChatTurn[] history = PromptFilter.TrimHistory(chatHistory.ToArray(),
+                ChatLogic.MaxHistoryTurns, 1600);
             // 最后一条是刚才那句 user，已经在 JSON 末尾单独拼，历史里去掉它
             if (history.Length > 0 && history[history.Length - 1].Role == "user")
             {
@@ -348,9 +350,13 @@ namespace XiaoxiaoZhuochong
             }
             string user = chatHistory[chatHistory.Count - 1].Content;
             ChatMemory[] memSnap = MemorySnapshot();
+            // 只把和当前这句话最相关的记忆塞进系统提示；完整 L2 仍按话题单独取。
+            ChatMemory[] promptMem = PromptFilter.SelectMemories(memSnap, user, 16, 900);
             string l2Details = BuildMemoryDetails(user, memSnap);
-            string system = ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, memSnap,
+            string system = ChatLogic.SystemPrompt(profile, AffTier(), cfg.Affection, promptMem,
                 LoadCoreCard(), LoadMemorySummary(), l2Details);
+            Log("prompt history=" + history.Length + " mem=" + promptMem.Length + "/" + memSnap.Length
+                + " system=" + system.Length + " chars");
             if (!string.IsNullOrEmpty(learnedContext))
             {
                 Log("ask learned context chars=" + learnedContext.Length);
@@ -369,6 +375,17 @@ namespace XiaoxiaoZhuochong
             {
                 Log("video learn local context chars=" + videoContext.Length);
                 system += "\n" + videoContext;
+            }
+            else
+            {
+                // 没有明确视频追问时，也带一份很短的最近见识：让刷到/分享过的视频
+                // 在合适的话题里能自然被想起，而不是只在关键词命中时才出现。
+                string digest = VideoLearningRecentDigest(2);
+                if (digest.Length > 0)
+                {
+                    Log("video learn digest chars=" + digest.Length);
+                    system += "\n" + digest;
+                }
             }
             string json = ChatLogic.BuildRequestJson("local", system, history, user,
                 ChatLogic.ReplyTokenBudget(user));

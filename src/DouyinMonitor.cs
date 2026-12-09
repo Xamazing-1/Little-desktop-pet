@@ -36,6 +36,8 @@ namespace XiaoxiaoZhuochong
         private DispatcherTimer douyinMonitorTimer;
         private bool douyinMonitorInit;
         private bool douyinMonitorBusy;
+        private readonly AdaptivePollGate douyinPollGate = new AdaptivePollGate(8000, 60000, 12000);
+        private int douyinPollBacklog;
         private bool douyinMonitorPrimed;
         private bool douyinMonitorCatchUpUnread;
         private int douyinModelWarmStarted;
@@ -94,6 +96,8 @@ namespace XiaoxiaoZhuochong
             douyinMonitorWeb = null;
             douyinMonitorInit = false;
             douyinMonitorBusy = false;
+            douyinPollGate.Reset();
+            douyinPollBacklog = 0;
             douyinMonitorPrimed = false;
             douyinMonitorCatchUpUnread = false;
             douyinStartupUnread.Clear();
@@ -106,7 +110,7 @@ namespace XiaoxiaoZhuochong
             if (douyinMonitorTimer == null)
             {
                 douyinMonitorTimer = new DispatcherTimer();
-                douyinMonitorTimer.Interval = TimeSpan.FromSeconds(12);
+                douyinMonitorTimer.Interval = TimeSpan.FromMilliseconds(douyinPollGate.CurrentIntervalMs);
                 douyinMonitorTimer.Tick += delegate { DouyinMonitorTick(); };
             }
             douyinMonitorTimer.Start();
@@ -199,18 +203,28 @@ namespace XiaoxiaoZhuochong
             if (douyinMonitorWeb == null || douyinMonitorWeb.CoreWebView2 == null) return;
             if (!(DouyinCfg.AutoReply && DouyinCfg.AutoSend) && !DouyinCfg.VideoLearn) return;
             if (DouyinCfg.Allowed.Count == 0) return;
+            DateTime started = DateTime.Now;
+            if (!douyinPollGate.TryBegin(started)) return;
             douyinMonitorBusy = true;
+            bool ok = true;
             try
             {
                 await DouyinMonitorPollAsync();
             }
             catch (Exception ex)
             {
+                ok = false;
                 Log("douyin monitor tick fail " + ex.Message);
             }
             finally
             {
                 douyinMonitorBusy = false;
+                double elapsed = (DateTime.Now - started).TotalMilliseconds;
+                douyinPollGate.End(DateTime.Now, ok, elapsed, douyinPollBacklog);
+                if (douyinMonitorTimer != null)
+                    douyinMonitorTimer.Interval = TimeSpan.FromMilliseconds(douyinPollGate.CurrentIntervalMs);
+                Log("douyin poll interval=" + douyinPollGate.CurrentIntervalMs + "ms elapsed="
+                    + (int)elapsed + "ms backlog=" + douyinPollBacklog);
             }
         }
 
@@ -230,6 +244,7 @@ namespace XiaoxiaoZhuochong
             catch { }
             string listRaw = await DouyinMonitorEvalB64Async(DouyinMonitorListJs);
             List<DouyinConversation> list = ParseDouyinConversations(listRaw);
+            douyinPollBacklog = list == null ? 0 : list.Count;
             if (list.Count == 0) return;
 
             // 排查用：放一个 video_retry.flag，就让当前白名单会话按“最新是视频”
@@ -1699,6 +1714,7 @@ namespace XiaoxiaoZhuochong
                     }catch(e){return '0';}
                 })()");
             }
+            if (ok) MarkDouyinMessageSent();
             return ok;
         }
 

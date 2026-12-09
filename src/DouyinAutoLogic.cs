@@ -61,6 +61,12 @@ namespace XiaoxiaoZhuochong
             return score >= 8;
         }
 
+        /// <summary>定时分享：只要解析到视频 URL，就按用户要求分享，不再被兴趣分挡住。</summary>
+        public static bool ShouldShareScheduled(string title, string url)
+        {
+            return !string.IsNullOrEmpty(url);
+        }
+
         public static string FallbackThought(string title, string[] facts)
         {
             string t = (title ?? "").Trim();
@@ -92,6 +98,24 @@ namespace XiaoxiaoZhuochong
             s = s.Trim();
             if (s.Length <= max) return s;
             return s.Substring(0, max).TrimEnd('，', '。', '、', '；', ' ', '…') + "…";
+        }
+    }
+
+    // ===== 新增：单条视频收尾门槛（纯逻辑，可单测） =====
+    internal static class VideoAutoReaderLogic
+    {
+        public const int VkDown = 0x28;
+
+        /// <summary>识别成功、记忆写入成功、反应完成，且没有收到停止信号，才允许切下一条。</summary>
+        public static bool AllStagesDone(bool recognized, bool remembered, bool reacted, bool stopped)
+        {
+            return recognized && remembered && reacted && !stopped;
+        }
+
+        /// <summary>只有空闲、不在聊天、不是调试强制时才短暂激活抖音窗口；否则只发后台消息。</summary>
+        public static bool ShouldActivate(bool debugForce, bool chatOpen, bool chatBusy, int idleSeconds)
+        {
+            return !debugForce && !chatOpen && !chatBusy && idleSeconds >= 90;
         }
     }
 }

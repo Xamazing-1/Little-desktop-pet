@@ -848,6 +848,7 @@ namespace XiaoxiaoZhuochong
                 {
                     DouyinHistoryAppend(contact, true, text, DateTime.Now);
                     if (countForPersona) DouyinPersonaTurn(contact);
+                    MarkDouyinMessageSent();
                     SetDouyinStatus("已发送给「" + contact + "」。");
                     return true;
                 }

@@ -19,21 +19,20 @@
 // v1.6.8 = 分享卡片不再 25 秒自动消失：主人不在电脑前时容易错过，现在卡片一直留到点“知道啦，收起来”；同时加托盘气泡提示，并强制置顶。
 // v1.6.9 = 分享改走抖音原生分享键：屏幕外抖音页打开视频，点分享给白名单联系人，分享成功后补一条她看完视频的真人语气想法；移除本地分享卡片。
 // v1.7.0 = 对话自检：模型每句输出先判定是否符合人设和真人说话，不合格再由模型改写；主对话、抖音私信、刷视频感想共用，带确定性兜底。
+// v1.7.1 = 性能底座：帧缓存 LRU/按需加载、长动作 Pin 后释放；抖音轮询自适应退避；记忆 7/15/30 天到期归档压缩；提示词只带相关记忆和预算内历史；临时文件定时清理。
+// v1.8.0 = 主动陪伴与定时分享：抖音消息 60 分钟没发出时主动冒泡；启动即刷并分享，之后按分享完成时间每 10 分钟一次、次数不设上限；视频/对话/使用者分享内容进入最近见识并反哺聊天；进程或系统内存吃紧时软关闭，连续回到低水位后自动恢复。
 
 using System.Reflection;
 
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
-[assembly: AssemblyInformationalVersion("v1.7.0")]
+[assembly: AssemblyVersion("1.8.0.0")]
+[assembly: AssemblyFileVersion("1.8.0.0")]
+[assembly: AssemblyInformationalVersion("v1.8.0")]
 
 namespace XiaoxiaoZhuochong
 {
     internal static class AppInfo
     {
-        public const string Version = "v1.7.0";
+        public const string Version = "v1.8.0";
         public const string Name = "小小桌宠";
     }
 }
-
-
-

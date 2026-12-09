@@ -40,7 +40,10 @@ namespace XiaoxiaoZhuochong
         private Task autoDouyinTask;
         private DateTime nextAutoDouyin = DateTime.MinValue;
         private DateTime nextAutoShare = DateTime.MinValue;
+        private DateTime lastAutoShareAt = DateTime.MinValue;
         private string lastAutoShareUrl = "";
+        private bool autoDouyinStartupKickPending = true;
+        private bool autoDouyinStartupKickDone;
         private Window autoDouyinShareWin;
         private WebView2 autoDouyinShareWeb;
 
@@ -56,7 +59,19 @@ namespace XiaoxiaoZhuochong
             }
             autoDouyinTimer.Start();
             if (nextAutoDouyin == DateTime.MinValue)
-                nextAutoDouyin = DateTime.Now.AddMinutes(2 + rnd.Next(2));
+            {
+                if (!autoDouyinStartupKickDone)
+                {
+                    // 启动后第一时间刷一条并分享，不再像旧版那样先等 2~3 分钟。
+                    autoDouyinStartupKickPending = true;
+                    autoDouyinStartupKickDone = true;
+                    nextAutoDouyin = DateTime.Now.AddSeconds(5);
+                }
+                else
+                {
+                    nextAutoDouyin = DateTime.Now.AddMinutes(DouyinAutoLogic.AutoBrowseIntervalMinutes);
+                }
+            }
             Log("auto douyin timer start enabled=" + DouyinCfg.AutoBrowse);
         }
 
@@ -81,11 +96,15 @@ namespace XiaoxiaoZhuochong
             if (!DouyinCfg.AutoBrowse) return;
             DateTime now = DateTime.Now;
             if (now < nextAutoDouyin) return;
-            if (!autoDouyinDebugForce)
+            bool kickoff = autoDouyinStartupKickPending;
+            if (!autoDouyinDebugForce && !kickoff)
             {
                 if (!CanIdleAct()) return;
-                // 键鼠刚动过就先不抢屏幕；至少安静 90 秒再自己刷。
-                if (Desk.IdleSeconds() < 90) return;
+            }
+            if (kickoff)
+            {
+                // 启动首刷不要求键鼠空闲 90 秒，但不能在拖拽、聊天、喂饭等动作中抢镜。
+                if (state != St.Idle || dragging || IsChatOpen()) return;
             }
             if (chatBusy || memoryBusy || personaBusy || douyinVideoBusy) return;
             autoDouyinStopRequested = false;
@@ -97,14 +116,15 @@ namespace XiaoxiaoZhuochong
 
         private bool ShouldStopAutoDouyin()
         {
+            if (softClosed) return true;
             if (autoDouyinStopRequested) return true;
             if (!DouyinCfg.AutoBrowse) return true;
             if (IsChatOpen()) return true;
-            if (autoDouyinDebugForce) return false;
+            if (autoDouyinDebugForce || autoDouyinStartupKickPending) return false;
             if (dragging || state != St.Idle) return true;
             if (chatBusy) return true;
-            // 主人回来碰键鼠/切窗口，就马上收工，别在新视频上继续花时间。
-            if (Desk.IdleSeconds() < 30) return true;
+            // 定时分享不再因为键鼠刚动过就收工：每 10 分钟一次是用户明确要的。
+            // 真正会打扰使用者的聊天、拖拽和动作状态仍会在上面拦住。
             return false;
         }
 
@@ -343,6 +363,56 @@ namespace XiaoxiaoZhuochong
             await Task.Delay(2500 + rnd.Next(1200));
         }
 
+        // ===== 修改位置：单条视频处理完后按 1 次 Down =====
+        // 只用原生 API；窗口在前台走 SendInput，不在前台走 WebView2 子窗口 PostMessage。
+        // 这里返回 false 时，调用方会退回原来的 AutoDouyinScrollAsync，不会让流程停住。
+        private async Task<bool> AutoDouyinPressNextAsync(string beforeUrl)
+        {
+            try
+            {
+                if (autoDouyinFeedWin == null)
+                {
+                    Log("auto douyin next key skip no-window");
+                    return false;
+                }
+                IntPtr hwnd = VideoAutoReader.HandleOf(autoDouyinFeedWin);
+                if (hwnd == IntPtr.Zero)
+                {
+                    Log("auto douyin next key skip no-handle");
+                    return false;
+                }
+                bool allowActivate = VideoAutoReaderLogic.ShouldActivate(
+                    autoDouyinDebugForce, IsChatOpen(), chatBusy, Desk.IdleSeconds());
+                VideoNextResult r = await VideoAutoReader.PressNextAsync(hwnd, allowActivate, true, 120);
+                Log("auto douyin next key sent=" + r.Sent + " fg=" + r.WasForeground
+                    + " activated=" + r.Activated + " bg=" + r.Background + " detail=" + r.Detail);
+                if (!r.Sent) return false;
+
+                // PostMessage 入队成功不代表抖音真的切条；读回候选 URL 确认一次。
+                // 最多等 2 秒，页面没换 URL 就交给调用方走 DOM 滚动兜底。
+                for (int i = 0; i < 8; i++)
+                {
+                    await Task.Delay(250);
+                    AutoDouyinCandidate next = await AutoDouyinReadCandidateAsync();
+                    if (next != null && !string.IsNullOrEmpty(next.Url)
+                        && !string.Equals(next.Url, beforeUrl, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Log("auto douyin next key changed " + ChatLogic.Shorten(next.Title, 40)
+                            + " " + next.Url);
+                        return true;
+                    }
+                }
+                Log("auto douyin next key no-change before=" + ChatLogic.Shorten(beforeUrl, 80));
+                return false;
+            }
+            catch (Exception ex)
+            {
+                // 按键失败只记日志；不向上抛，定时器、记忆和聊天继续按原逻辑跑。
+                Log("auto douyin next key fail " + ex.Message);
+                return false;
+            }
+        }
+
         private async Task<bool> AutoDouyinWaitFirstVideoAsync()
         {
             for (int i = 0; i < 50; i++)
@@ -400,10 +470,17 @@ namespace XiaoxiaoZhuochong
                     attempts++;
                     Log("auto douyin watch " + ChatLogic.Shorten(c.Title, 60) + " " + c.Url);
                     VideoUnderstandingResult vr = await DouyinUnderstandVideoAsync("自己", c.Url, c.Title, true, 55);
-                    if (vr != null && vr.Recorded && !string.IsNullOrEmpty(vr.Url))
+
+                    // ===== 修改位置：单条视频三阶段收尾 =====
+                    // 只有识别成功、记忆真正写入、桌宠反应跑完，才允许切下一条；
+                    // 任何一步失败仍然走原来的滚动兜底，不把“看完”当成“处理完”。
+                    bool recognized = vr != null && vr.Recorded && !string.IsNullOrEmpty(vr.Url);
+                    bool remembered = false;
+                    bool reacted = false;
+                    if (recognized)
                     {
-                        bool ok = await VideoLearningRecordSelfAsync(vr);
-                        if (ok)
+                        remembered = await VideoLearningRecordSelfAsync(vr);
+                        if (remembered)
                         {
                             learned++;
                             Log("auto douyin learned " + ChatLogic.Shorten(vr.Title, 60));
@@ -411,10 +488,36 @@ namespace XiaoxiaoZhuochong
                             {
                                 shared = await AutoDouyinMaybeShareAsync(vr);
                             }
+                            // 分享分流/不分享都算“反应完成”；真正需要停止的由下一行统一拦截。
+                            reacted = true;
+                            Log("auto douyin stages recognize=1 memory=1 reaction=1 title="
+                                + ChatLogic.Shorten(vr.Title, 40));
+                        }
+                    }
+
+                    if (!ShouldStopAutoDouyin())
+                    {
+                        if (VideoAutoReaderLogic.AllStagesDone(recognized, remembered, reacted, false))
+                        {
+                            bool switched = await AutoDouyinPressNextAsync(c.Url);
+                            if (!switched)
+                            {
+                                // 窗口没激活/原生消息失败时保留原来的 DOM 滚动，自动刷不会卡死。
+                                Log("auto douyin next key fallback scroll");
+                                await AutoDouyinScrollAsync();
+                            }
+                            else
+                            {
+                                // 给抖音一点时间挂载下一条，别立刻读旧节点。
+                                await Task.Delay(220 + rnd.Next(260));
+                            }
+                        }
+                        else
+                        {
+                            await AutoDouyinScrollAsync();
                         }
                     }
                     if (learned >= DouyinAutoLogic.AutoBrowseVideosPerSession || ShouldStopAutoDouyin()) break;
-                    await AutoDouyinScrollAsync();
                 }
                 Log("auto douyin session done learned=" + learned + " shared=" + shared);
             }
@@ -428,9 +531,12 @@ namespace XiaoxiaoZhuochong
                 autoDouyinFeedWin = null;
                 autoDouyinFeedWeb = null;
                 autoDouyinBusy = false;
-                // 每次只看一条；下一次固定隔 10 分钟，比之前 20~40 分钟更勤。
-                nextAutoDouyin = DateTime.Now.AddMinutes(DouyinAutoLogic.AutoBrowseIntervalMinutes);
-                Log("auto douyin next=" + nextAutoDouyin.ToString("HH:mm"));
+                autoDouyinStartupKickPending = false;
+                // 以“分享完成”为基准 10 分钟；没分享成功也从本次收工时间重新排，
+                // 避免失败后一直卡在过期时间上反复重试。
+                DateTime anchor = (shared && lastAutoShareAt > DateTime.MinValue) ? lastAutoShareAt : DateTime.Now;
+                nextAutoDouyin = anchor.AddMinutes(DouyinAutoLogic.AutoBrowseIntervalMinutes);
+                Log("auto douyin next=" + nextAutoDouyin.ToString("HH:mm") + " shared=" + shared);
             }
         }
 
@@ -455,9 +561,11 @@ namespace XiaoxiaoZhuochong
             }
             string pet = (profile != null && !string.IsNullOrEmpty(profile.PetName)) ? profile.PetName : "大肥鱼";
             int score = DouyinAutoLogic.SelfScore(vr.Title, vr.Author, body, pet);
-            if (!DouyinAutoLogic.ShouldShare(score))
+            // 定时分享按用户要求“每次刷到都分享”，不再用兴趣分把普通视频挡掉；
+            // 分数只留着写日志，方便以后回看分享了什么。
+            if (!DouyinAutoLogic.ShouldShareScheduled(vr.Title, vr.Url))
             {
-                Log("auto douyin share skip score=" + score + " title=" + ChatLogic.Shorten(vr.Title, 40));
+                Log("auto douyin share skip no url/title score=" + score);
                 return false;
             }
             List<string> targets = new List<string>();
@@ -479,7 +587,9 @@ namespace XiaoxiaoZhuochong
             bool shared = await AutoDouyinShareToWhitelistAsync(vr, targets, thought);
             if (!shared) return false;
             lastAutoShareUrl = vr.Url;
-            nextAutoShare = DateTime.Now.AddMinutes(60 + rnd.Next(60));
+            lastAutoShareAt = DateTime.Now;
+            nextAutoShare = lastAutoShareAt.AddMinutes(10);
+            MarkDouyinMessageSent();
             AppendAutoShareToChat(vr, thought);
             Log("auto douyin share native ok score=" + score + " contacts=" + string.Join(",", targets.ToArray())
                 + " title=" + ChatLogic.Shorten(vr.Title, 40));
@@ -744,6 +854,12 @@ namespace XiaoxiaoZhuochong
                 {
                     if (ShouldStopAutoDouyin()) break;
                     bool ok = await DouyinSendAsync(contact, thought, false, true);
+                    if (!ok)
+                    {
+                        // 卡片已经发出去了，文字不能悄悄漏掉：隔一秒再补一次，仍失败才记账。
+                        await Task.Delay(900 + rnd.Next(500));
+                        ok = await DouyinSendAsync(contact, thought, false, true);
+                    }
                     Log("auto douyin thought sent contact=" + contact + " ok=" + ok);
                     await Task.Delay(1100 + rnd.Next(900));
                 }
@@ -771,6 +887,7 @@ namespace XiaoxiaoZhuochong
                 string facts = note != null && note.Facts != null ? string.Join("；", note.Facts) : "";
                 string mem = LoadMemorySummary();
                 string details = BuildMemoryDetails((vr.Title ?? "") + " " + (vr.Author ?? ""), MemorySnapshot());
+                string recentChat = RecentChatDigest(6, 420);
                 string system = "你是桌宠女孩「" + pet + "」，一个穿深蓝女仆裙、蓝紫色长发的小女孩，"
                     + "灵魂被困在电脑里，只能用桌宠的样子陪着「" + user + "」。你不是助手，也不是程序。"
                     + (persona.Length > 0 ? "你给自己定的人设是：" + persona + "。" : "")
@@ -787,6 +904,7 @@ namespace XiaoxiaoZhuochong
                     + "\n视频理解材料：" + VideoLogic.CleanPromptText(vr.Context ?? "", 600)
                     + (mem.Length > 0 ? "\n我记得的事：" + mem : "")
                     + (details.Length > 0 ? "\n更细的记忆：" + details : "")
+                    + (recentChat.Length > 0 ? "\n你们最近聊过：" + recentChat : "")
                     + "\n直接写你刚才看完的第一反应，不要解释你在做什么。";
                 string raw = await Task.Run(new Func<string>(delegate
                 {
