@@ -23,6 +23,8 @@ namespace XiaoxiaoZhuochong
             public string Contact = "";
             public string LearnedAt = "";
             public string Context = "";
+            public string Category = "";
+            public string Tags = "";
             public string[] Facts = new string[0];
         }
 
@@ -97,6 +99,8 @@ namespace XiaoxiaoZhuochong
                     v = VideoNoteValue(s, "会话"); if (v.Length > 0) { n.Contact = v; continue; }
                     v = VideoNoteValue(s, "标题"); if (v.Length > 0) { n.Title = v; continue; }
                     v = VideoNoteValue(s, "作者"); if (v.Length > 0) { n.Author = v; continue; }
+                    v = VideoNoteValue(s, "类型"); if (v.Length > 0) { n.Category = v; continue; }
+                    v = VideoNoteValue(s, "标签"); if (v.Length > 0) { n.Tags = v; continue; }
                     v = VideoNoteValue(s, "链接"); if (v.Length > 0) { n.Url = v; continue; }
                 }
                 else if (section == 1)
@@ -130,6 +134,8 @@ namespace XiaoxiaoZhuochong
             if (!string.IsNullOrEmpty(n.Contact)) b.Append("- 会话：").AppendLine(n.Contact);
             b.Append("- 标题：").AppendLine(n.Title);
             if (!string.IsNullOrEmpty(n.Author)) b.Append("- 作者：").AppendLine(n.Author);
+            if (!string.IsNullOrEmpty(n.Category)) b.Append("- 类型：").AppendLine(n.Category);
+            if (!string.IsNullOrEmpty(n.Tags)) b.Append("- 标签：").AppendLine(n.Tags);
             b.Append("- 链接：").AppendLine(n.Url);
             b.AppendLine();
             b.AppendLine("## 知识点");
@@ -219,6 +225,8 @@ namespace XiaoxiaoZhuochong
             n.Url = url;
             n.Source = selfWatched ? "自己刷到" : (fromMe ? "主人分享" : "抖音好友分享");
             n.Contact = contact ?? "";
+            n.Category = VideoLogic.CleanPromptText(vr.Category, 20);
+            n.Tags = VideoLogic.CleanPromptText(string.Join(" ", vr.Tags.ToArray()), 100);
             n.LearnedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             n.Context = context;
             n.Facts = facts;
@@ -369,7 +377,7 @@ namespace XiaoxiaoZhuochong
             string text = userText.ToLowerInvariant();
             string title = (n.Title ?? "").ToLowerInvariant();
             string author = (n.Author ?? "").ToLowerInvariant();
-            string body = (n.Title + " " + n.Author + " " + n.Context + " " + string.Join(" ", n.Facts ?? new string[0])).ToLowerInvariant();
+            string body = (n.Title + " " + n.Author + " " + n.Category + " " + n.Tags + " " + n.Context + " " + string.Join(" ", n.Facts ?? new string[0])).ToLowerInvariant();
             int score = 0;
             if (!string.IsNullOrEmpty(n.Url) && text.IndexOf(n.Url.ToLowerInvariant(), StringComparison.Ordinal) >= 0) score += 100;
             if (title.Length >= 2 && text.IndexOf(title, StringComparison.Ordinal) >= 0) score += 40;
@@ -439,6 +447,7 @@ namespace XiaoxiaoZhuochong
                 string displayTitle = VideoLogic.CleanVideoTitle(n.Title);
                 if (displayTitle.Length == 0) displayTitle = "未命名视频";
                 sb.Append("- 《").Append(displayTitle).Append("》");
+                if (!string.IsNullOrEmpty(n.Category)) sb.Append("（").Append(n.Category).Append("）");
                 if (!string.IsNullOrEmpty(n.Author)) sb.Append("（").Append(n.Author).Append("）");
                 if (!string.IsNullOrEmpty(n.Source))
                 {
@@ -496,6 +505,7 @@ namespace XiaoxiaoZhuochong
                 sb.Append("- ");
                 if (!string.IsNullOrEmpty(n.Source)) sb.Append(n.Source).Append("：");
                 sb.Append("《").Append(VideoLearnTrim(title, 40)).Append("》");
+                if (!string.IsNullOrEmpty(n.Category)) sb.Append("（").Append(VideoLearnTrim(n.Category, 12)).Append("）");
                 string fact = "";
                 if (n.Facts != null)
                 {

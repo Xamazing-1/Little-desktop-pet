@@ -261,7 +261,7 @@ namespace XiaoxiaoZhuochong
             return VideoRecallIntent(text) || bestScore >= 8;
         }
 
-        public static string BuildContext(VideoProbeData d, string title, string author, string url, int maxChars, string description = "")
+        public static string BuildContext(VideoProbeData d, string title, string author, string url, int maxChars, string description = "", string category = "", string tags = "")
         {
             if (d == null) d = new VideoProbeData();
             StringBuilder b = new StringBuilder();
@@ -269,7 +269,11 @@ namespace XiaoxiaoZhuochong
             string t = CleanVideoTitle(title);
             string a = CleanPromptText(author, 40);
             string desc = CleanPromptText(description, 120);
+            string cat = CleanPromptText(category, 20);
+            string tag = CleanPromptText(tags, 100);
             if (t.Length > 0 && IsVideoTitleUseful(t)) b.Append("标题：").Append(t).Append("。");
+            if (cat.Length > 0 && cat != "其他") b.Append("类型：").Append(cat).Append("。");
+            if (tag.Length > 0) b.Append("标签：").Append(tag).Append("。");
             if (a.Length > 0) b.Append("作者：").Append(a).Append("。");
             if (desc.Length > 0 && desc != t) b.Append("页面文案：").Append(desc).Append("。");
             if (d.Duration > 0) b.Append("时长约 ").Append(Math.Round(d.Duration).ToString(CultureInfo.InvariantCulture)).Append(" 秒。");

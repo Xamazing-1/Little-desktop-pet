@@ -285,4 +285,102 @@ namespace XiaoxiaoZhuochong
             Content = root;
         }
     }
+
+    internal sealed class DouyinPreferenceWindow : Window
+    {
+        public readonly List<string> Selected = new List<string>();
+        private readonly TextBox body;
+
+        public DouyinPreferenceWindow(List<string> current, FontFamily fontFamily)
+        {
+            FontFamily font = fontFamily ?? new FontFamily("Microsoft YaHei UI");
+            Title = "刷抖音偏好";
+            Width = 460;
+            Height = 390;
+            MinWidth = 390;
+            MinHeight = 320;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = new SolidColorBrush(Color.FromRgb(246, 243, 238));
+            FontFamily = font;
+            Topmost = true;
+            ShowInTaskbar = false;
+
+            Grid root = new Grid();
+            root.Margin = new Thickness(16);
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition());
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            TextBlock head = new TextBlock();
+            head.Text = "写下你希望她多留意的视频类型，一行一个，也可以用逗号分开。比如：猫咪、美食、旅行。\n"
+                + "她每次分享前会抽一次：抽到 1 就优先找这些关键词相关的视频；抽到 2 或 3 就随机看。其他类型也不会被完全排除。";
+            head.FontSize = 13;
+            head.TextWrapping = TextWrapping.Wrap;
+            head.Foreground = new SolidColorBrush(Color.FromRgb(75, 78, 90));
+            head.Margin = new Thickness(0, 0, 0, 10);
+            root.Children.Add(head);
+
+            body = new TextBox();
+            body.FontSize = 14;
+            body.AcceptsReturn = true;
+            body.TextWrapping = TextWrapping.Wrap;
+            body.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            body.Margin = new Thickness(0, 0, 0, 10);
+            if (current != null) body.Text = string.Join("\n", current.ToArray());
+            Grid.SetRow(body, 1);
+            root.Children.Add(body);
+
+            Grid buttons = new Grid();
+            buttons.ColumnDefinitions.Add(new ColumnDefinition());
+            buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            TextBlock tip = new TextBlock();
+            tip.Text = "只影响她自己刷推荐页，不影响手动分享。";
+            tip.FontSize = 11;
+            tip.Foreground = new SolidColorBrush(Color.FromRgb(135, 138, 148));
+            tip.VerticalAlignment = VerticalAlignment.Center;
+            buttons.Children.Add(tip);
+            Button cancel = MakeButton("取消", 72, font);
+            cancel.Margin = new Thickness(8, 0, 0, 0);
+            cancel.Click += delegate { DialogResult = false; };
+            Grid.SetColumn(cancel, 1);
+            buttons.Children.Add(cancel);
+            Button save = MakeButton("保存", 72, font);
+            save.Margin = new Thickness(8, 0, 0, 0);
+            save.Click += delegate
+            {
+                Selected.Clear();
+                string[] lines = (body.Text ?? "").Split(new char[] { '\n', '\r', ',', '，', '、', ';', '；' },
+                    StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string v = DouyinPreferenceLogic.CleanKeyword(lines[i]);
+                    if (v.Length == 0 || Selected.Contains(v)) continue;
+                    Selected.Add(v);
+                    if (Selected.Count >= 20) break;
+                }
+                DialogResult = true;
+            };
+            Grid.SetColumn(save, 2);
+            buttons.Children.Add(save);
+            Grid.SetRow(buttons, 2);
+            root.Children.Add(buttons);
+
+            Content = root;
+        }
+
+        private static Button MakeButton(string text, double width, FontFamily font)
+        {
+            Button b = new Button();
+            b.Content = text;
+            b.Width = width;
+            b.Height = 28;
+            b.FontFamily = font;
+            b.FontSize = 13;
+            b.Background = new SolidColorBrush(Color.FromRgb(226, 220, 210));
+            b.BorderThickness = new Thickness(0);
+            return b;
+        }
+    }
 }
+

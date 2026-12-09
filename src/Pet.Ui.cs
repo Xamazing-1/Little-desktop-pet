@@ -557,7 +557,7 @@ namespace XiaoxiaoZhuochong
                 if (c.AutoBrowse)
                 {
                     StartAutoDouyinTimer();
-                    Say("好，你忙的时候我自己刷会儿抖音，看到像我的视频就发给你。", 7.0);
+                    Say("好，你忙的时候我自己刷会儿抖音，看到有意思的就发给你。", 7.0);
                 }
                 else
                 {
@@ -566,6 +566,7 @@ namespace XiaoxiaoZhuochong
                 }
             };
             douyin.DropDownItems.Add(douyinBrowse);
+            douyin.DropDownItems.Add(Mi("设置刷抖音偏好…", delegate { DouyinEditPreferences(); }));
             douyin.DropDownItems.Add(Mi("查看抖音聊天记忆…", delegate { OpenDouyinChatMemory(); }));
             m.Items.Add(douyin);
 
@@ -718,6 +719,27 @@ namespace XiaoxiaoZhuochong
             if (!IsVisible) Show();
             SyncTimerInterval();
             Activate();
+        }
+
+        private void DouyinEditPreferences()
+        {
+            try
+            {
+                DouyinPreferenceWindow dlg = new DouyinPreferenceWindow(DouyinCfg.PreferenceKeywords, CuteFont);
+                if (dlg.ShowDialog() != true) return;
+                DouyinConfig c = DouyinCfg;
+                c.SetPreferences(dlg.Selected);
+                c.Save();
+                douyinCfg = c;
+                if (c.PreferenceKeywords.Count == 0)
+                    Say("好，不挑类型了，刷到什么看什么。", 5.0);
+                else
+                    Say("记住啦，会多留意你说的这些类型；别的也会看。", 6.0);
+            }
+            catch (Exception ex)
+            {
+                Log("douyin preference dialog fail " + ex.Message);
+            }
         }
 
         private void OpenReadme()

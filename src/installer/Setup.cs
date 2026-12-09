@@ -1,4 +1,4 @@
-// 小小桌宠 安装程序 1.8.0
+// 小小桌宠 安装程序 1.9.0
 // 无管理员权限即可安装：默认装到 %LOCALAPPDATA%\小小桌宠，写 HKCU 免安装项与快捷方式。
 using System;
 using System.Collections.Generic;
@@ -10,14 +10,14 @@ using System.Reflection;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("1.8.0.0")]
-[assembly: AssemblyFileVersion("1.8.0.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyFileVersion("1.9.0.0")]
 [assembly: AssemblyProduct("小小桌宠")]
 
 public class SetupForm : Form
 {
     const string AppName = "小小桌宠";
-    const string Version = "1.8.0";
+    const string Version = "1.9.0";
     const string ExeName = "小小桌宠.exe";
     const string UninstName = "卸载小小桌宠.exe";
 
@@ -373,3 +373,4 @@ public class SetupMain
         Application.Run(new SetupForm());
     }
 }
+

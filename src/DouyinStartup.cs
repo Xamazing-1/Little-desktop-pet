@@ -11,7 +11,6 @@ namespace XiaoxiaoZhuochong
     internal sealed partial class PetWindow
     {
         private bool douyinStartupStarted;
-        private const string DouyinStartupGreeting = "我来刷抖音啦";
         private readonly HashSet<string> douyinStartupUnread =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> douyinStartupVideoPreviews =
@@ -39,6 +38,8 @@ namespace XiaoxiaoZhuochong
                     // 先把未读标记抓下来。下面发问候会逐个打开会话，抖音会把对应会话标成已读；
                     // 不先抓，监听器启动后就看不到这些未读了。
                     if (DouyinCfg.AutoReply || DouyinCfg.VideoLearn) await DouyinCaptureStartupUnreadAsync();
+                    string greeting = DouyinPreferenceLogic.PickGreeting(DouyinCfg.LastGreeting, rnd);
+                    bool greetingSent = false;
                     for (int i = 0; i < DouyinCfg.Allowed.Count; i++)
                     {
                         string name = DouyinCfg.Allowed[i];
@@ -49,9 +50,16 @@ namespace XiaoxiaoZhuochong
                             Log("douyin startup greeting skipped, latest is video: " + name);
                             continue;
                         }
-                        bool ok = await DouyinSendAsync(name, DouyinStartupGreeting, false, false);
-                        Log("douyin startup greeting " + name + " ok=" + ok);
+                        bool ok = await DouyinSendAsync(name, greeting, false, false);
+                        if (ok) greetingSent = true;
+                        Log("douyin startup greeting " + name + " ok=" + ok + " text=" + greeting);
                         await Task.Delay(800);
+                    }
+                    if (greetingSent)
+                    {
+                        DouyinConfig c = DouyinCfg;
+                        c.LastGreeting = greeting;
+                        c.Save();
                     }
                 }
                 else

@@ -72,6 +72,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestMemoryTiers();
             TestDouyinConfig();
             TestDouyinAuto();
+            TestDouyinPreference();
             TestSocialPing();
             TestMemoryGuard();
             TestDouyinChatLog();
@@ -776,6 +777,9 @@ namespace XiaoxiaoZhuochong.Tests
                 "auto_reply=1",
                 "video_learn=0",
                 "auto_browse=0",
+                "last_greeting=我去抖音逛逛",
+                "prefer=猫咪",
+                "prefer=美食|旅行",
                 "allow=阿蓝|阿枫",
                 "allow=阿蓝",
                 "allow=",
@@ -785,6 +789,9 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("抖音读 auto_reply=1", true, c.AutoReply);
             Eq("抖音读 video_learn=0", false, c.VideoLearn);
             Eq("抖音读 auto_browse=0", false, c.AutoBrowse);
+            Eq("抖音读上次问候", "我去抖音逛逛", c.LastGreeting);
+            Eq("抖音读偏好关键词", 3, c.PreferenceKeywords.Count);
+            Eq("抖音偏好去重", true, c.HasPreference("猫咪"));
             Eq("抖音白名单去重", 2, c.Allowed.Count);
             Eq("抖音白名单阿蓝", true, c.IsAllowed("阿蓝"));
             Eq("抖音白名单阿枫", true, c.IsAllowed(" 阿枫 "));
@@ -805,12 +812,16 @@ namespace XiaoxiaoZhuochong.Tests
             True("抖音落盘带 auto_reply", Array.IndexOf(lines, "auto_reply=1") >= 0, string.Join("\n", lines));
             True("抖音落盘带 video_learn", Array.IndexOf(lines, "video_learn=1") >= 0, string.Join("\n", lines));
             True("抖音落盘带 auto_browse", Array.IndexOf(lines, "auto_browse=1") >= 0, string.Join("\n", lines));
+            True("抖音落盘带偏好", Array.IndexOf(lines, "prefer=猫咪") >= 0, string.Join("\n", lines));
+            True("抖音落盘带上次问候", Array.IndexOf(lines, "last_greeting=我去抖音逛逛") >= 0, string.Join("\n", lines));
             DouyinConfig round = new DouyinConfig();
             round.ReadLines(lines);
             Eq("抖音落盘读回 auto_send", true, round.AutoSend);
             Eq("抖音落盘读回 auto_reply", true, round.AutoReply);
             Eq("抖音落盘读回 video_learn", true, round.VideoLearn);
             Eq("抖音落盘读回 auto_browse", true, round.AutoBrowse);
+            Eq("抖音落盘读回偏好", 3, round.PreferenceKeywords.Count);
+            Eq("抖音落盘读回上次问候", "我去抖音逛逛", round.LastGreeting);
             Eq("抖音落盘读回数量", 2, round.Allowed.Count);
 
             string clean = DouyinConfig.Clean("  阿蓝\r\n阿枫|  ");
@@ -851,6 +862,67 @@ namespace XiaoxiaoZhuochong.Tests
             True("兜底感想不引用背景音乐", fallback.IndexOf("upbeat", StringComparison.OrdinalIgnoreCase) < 0, fallback);
             True("定时分享不再被兴趣分挡住", DouyinAutoLogic.ShouldShareScheduled("今晚吃什么", "https://v.douyin.com/x"), null);
             True("没有视频 URL 不分享", !DouyinAutoLogic.ShouldShareScheduled("今晚吃什么", ""), null);
+        }
+
+        // ---------------------------------------------------------------- 抖音偏好
+        private static void TestDouyinPreference()
+        {
+            True("启动问候有足够变体", DouyinPreferenceLogic.Greetings.Length >= 8, null);
+            string last = DouyinPreferenceLogic.Greetings[0];
+            Random rnd = new Random(7);
+            bool allDifferent = true;
+            for (int i = 0; i < 50; i++)
+            {
+                string g = DouyinPreferenceLogic.PickGreeting(last, rnd);
+                if (g.Length == 0 || g == last) allDifferent = false;
+                last = g;
+            }
+            True("启动问候不与上一句相同", allDifferent, null);
+
+            // 概率运算：1/2/3 都要能抽到；抽到 1 时只看关键词命中。
+            bool saw1 = false, saw2 = false, saw3 = false;
+            Random modeRnd = new Random(11);
+            for (int i = 0; i < 60; i++)
+            {
+                int mode = DouyinPreferenceLogic.RollShareMode(modeRnd);
+                if (mode == 1) saw1 = true;
+                else if (mode == 2) saw2 = true;
+                else if (mode == 3) saw3 = true;
+            }
+            True("分享前能抽到 1/2/3", saw1 && saw2 && saw3, null);
+            True("抽到 1 命中关键词才分享", DouyinPreferenceLogic.ShouldShare(1, true, 2), null);
+            True("抽到 1 未命中不分享", !DouyinPreferenceLogic.ShouldShare(1, false, 2), null);
+            True("抽到 2/3 随机分享", DouyinPreferenceLogic.ShouldShare(2, false, 2)
+                && DouyinPreferenceLogic.ShouldShare(3, false, 2), null);
+            True("没设关键词时 1 也分享", DouyinPreferenceLogic.ShouldShare(1, false, 0), null);
+            True("关键词模式只在有词时开启", DouyinPreferenceLogic.ShouldSeekKeyword(1, 2)
+                && !DouyinPreferenceLogic.ShouldSeekKeyword(2, 2)
+                && !DouyinPreferenceLogic.ShouldSeekKeyword(1, 0), null);
+
+            List<string> prefs = new List<string>();
+            prefs.Add("猫咪");
+            prefs.Add("美食");
+            List<string> hits;
+            True("标题命中猫咪关键词",
+                DouyinPreferenceLogic.MatchesPreference("一只猫咪在沙发上", prefs, out hits) && hits.Count == 1, null);
+            True("标签命中美食关键词",
+                DouyinPreferenceLogic.MatchesPreference("#美食 #探店", prefs, out hits) && hits[0] == "美食", null);
+            True("无关视频不命中",
+                !DouyinPreferenceLogic.MatchesPreference("考研数学笔记", prefs, out hits) && hits.Count == 0, null);
+
+            Eq("猫咪视频分类为萌宠", "萌宠", DouyinPreferenceLogic.Classify("猫咪在沙发上伸懒腰", ""));
+            Eq("火锅视频分类为美食", "美食", DouyinPreferenceLogic.Classify("今晚吃火锅", ""));
+            Eq("无信息视频分类为其他", "其他", DouyinPreferenceLogic.Classify("哈哈", ""));
+
+            List<string> tags = DouyinPreferenceLogic.ParseTags("#猫咪|#日常|猫咪|美食");
+            True("标签去重并清洗", tags.Count == 3 && tags[0] == "猫咪" && tags[1] == "日常" && tags[2] == "美食", null);
+            List<string> detailTags = new List<string>();
+            detailTags.Add("猫咪");
+            detailTags.Add("日常");
+            DouyinDetailInfo detail = DouyinPreferenceLogic.AnalyzeDetail("猫咪日常", "小鱼",
+                "#猫咪 #日常", detailTags, "一只橘猫趴在窗边", prefs);
+            True("详情分析带类型和标签", detail.Category == "萌宠" && detail.Tags.Count == 2, null);
+            True("详情分析命中偏好", detail.PreferenceMatch && detail.MatchedKeywords.Count == 1, null);
         }
 
         // ---------------------------------------------------------------- 主动冒泡

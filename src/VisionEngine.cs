@@ -223,6 +223,30 @@ namespace XiaoxiaoZhuochong
         /// <summary>看一张图，返回一句中文画面描述；失败返回空串，不抛异常到聊天链路。</summary>
         public static string DescribeImage(string imagePath)
         {
+            string prompt = "请只描述这张图里能直接看到的内容，用一句中文，不超过45个字。"
+                + "说清楚：画面里有没有人、动物或角色，他们在做什么，主要物品和环境是什么。"
+                + "不要猜测画面外的剧情，不要读字幕，不要评论，不要用“这张图”开头。";
+            return DescribeImageCore(imagePath, prompt, 140, 45, "画面描述");
+        }
+
+        /// <summary>看抖音详情页截图，只判断视频类型；失败时返回空串，交给关键词规则兜底。</summary>
+        public static string DescribeVideoCategory(string imagePath)
+        {
+            string prompt = "这是一张抖音视频详情页截图。只看画面和页面上能直接看到的标题、话题、文案，"
+                + "判断它主要属于哪一类视频。只回答一个类别，从这些里选："
+                + "美食、萌宠、搞笑、舞蹈、音乐、游戏、影视、知识、旅行、运动、美妆穿搭、情感、科技数码、生活、其他。"
+                + "不要解释，不要加标点，不要回答“这张图”。";
+            string s = DescribeImageCore(imagePath, prompt, 32, 20, "详情分类");
+            if (s.Length == 0) return "";
+            s = s.Replace("。", "").Replace("，", "").Replace("、", "").Trim();
+            string[] known = new string[] { "美食", "萌宠", "搞笑", "舞蹈", "音乐", "游戏", "影视", "知识", "旅行", "运动", "美妆穿搭", "情感", "科技数码", "生活", "其他" };
+            for (int i = 0; i < known.Length; i++)
+                if (s.IndexOf(known[i], StringComparison.Ordinal) >= 0) return known[i];
+            return VideoLogic.CleanPromptText(s, 8);
+        }
+
+        private static string DescribeImageCore(string imagePath, string prompt, int maxTokens, int maxChars, string tag)
+        {
             if (string.IsNullOrEmpty(imagePath) || !File.Exists(imagePath)) return "";
             string err;
             if (!EnsureStarted(out err))
@@ -237,12 +261,9 @@ namespace XiaoxiaoZhuochong
                 if (bytes.Length == 0 || bytes.Length > 12 * 1024 * 1024) return "";
                 string b64 = Convert.ToBase64String(bytes);
                 string mime = imagePath.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-                string prompt = "请只描述这张图里能直接看到的内容，用一句中文，不超过45个字。"
-                    + "说清楚：画面里有没有人、动物或角色，他们在做什么，主要物品和环境是什么。"
-                    + "不要猜测画面外的剧情，不要读字幕，不要评论，不要用“这张图”开头。";
 
                 StringBuilder json = new StringBuilder(b64.Length + 1024);
-                json.Append("{\"model\":\"qwen2.5-vl\",\"stream\":false,\"temperature\":0.1,\"max_tokens\":140,");
+                json.Append("{\"model\":\"qwen2.5-vl\",\"stream\":false,\"temperature\":0.1,\"max_tokens\":").Append(maxTokens).Append(",");
                 json.Append("\"messages\":[{\"role\":\"user\",\"content\":[");
                 json.Append("{\"type\":\"text\",\"text\":\"").Append(ChatLogic.Escape(prompt)).Append("\"},");
                 json.Append("{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:").Append(mime).Append(";base64,").Append(b64).Append("\"}}");
@@ -265,12 +286,13 @@ namespace XiaoxiaoZhuochong
                     string raw = sr.ReadToEnd();
                     string content = ChatLogic.StripThink(ChatLogic.ResponseContent(raw));
                     content = CleanCaption(content);
+                    if (content.Length > maxChars) content = content.Substring(0, maxChars).Trim();
                     if (content.Length > 0) return content;
                 }
             }
             catch (Exception ex)
             {
-                Log("vision describe fail " + ex.Message);
+                Log("vision " + tag + " fail " + ex.Message);
             }
             return "";
         }

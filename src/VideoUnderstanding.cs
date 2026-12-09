@@ -1,6 +1,7 @@
 // 小小桌宠 · 白名单好友发来视频后的“看一眼再回”
 // 入口在 DouyinMonitor：预览是 [视频] 时不再跳过，而是抓链接、录屏、离线拆视频。
-// 第一步不再下载原视频：打开视频页，把播放器铺满屏幕外窗口，一边录画面一边录系统声音。
+// 第一步不再下载原视频：打开视频详情页做网页录屏，保留标题/话题/文案，
+// 观看前先截详情页判断类型，再一边录网页画面一边录系统声音。
 // 拆解交给 runtime\video\videohelper.exe（Windows 自带 OCR + whisper），
 // 关键帧再交给本地 Qwen2.5-VL 补一层人物/动物/动作/场景描述；
 // 主程序只负责：录屏、调度、把结果压成一小段视频小传喂给本地 Qwen。
@@ -30,6 +31,12 @@ namespace XiaoxiaoZhuochong
         public string LocalPath = "";
         public string Context = "";
         public string MemoryLine = "";
+        public string Category = "";
+        public string DetailSummary = "";
+        public string DetailScreenshot = "";
+        public readonly List<string> Tags = new List<string>();
+        public readonly List<string> MatchedKeywords = new List<string>();
+        public bool PreferenceMatch;
         public bool Recorded;
     }
 
@@ -97,6 +104,12 @@ namespace XiaoxiaoZhuochong
                 {
                     if (!modal) r.Title = DouyinShareLogic.CleanTitle(info.Title);
                     r.Author = VideoLogic.CleanPromptText(info.Author, 40);
+                    r.Category = info.Category ?? "";
+                    r.DetailSummary = info.DetailSummary ?? "";
+                    r.DetailScreenshot = info.DetailScreenshot ?? "";
+                    r.PreferenceMatch = info.PreferenceMatch;
+                    for (int i = 0; i < info.Tags.Count; i++) r.Tags.Add(info.Tags[i]);
+                    for (int i = 0; i < info.MatchedKeywords.Count; i++) r.MatchedKeywords.Add(info.MatchedKeywords[i]);
                 }
 
                 // 同一个作者可能分享很多条视频，不能只用“无法沟通”这类作者名做 modal ID；
@@ -124,7 +137,7 @@ namespace XiaoxiaoZhuochong
                 if (r.Author.Length == 0 && info != null) r.Author = VideoLogic.CleanPromptText(info.Author, 40);
 
                 r.Context = VideoLogic.BuildContext(data, r.Title, r.Author, r.Url, 760,
-                    info != null ? info.Description : "");
+                    info != null ? info.Description : "", r.Category, string.Join(" ", r.Tags.ToArray()));
                 r.MemoryLine = VideoLogic.BuildMemoryLine(data, r.Title, r.Url);
                 try { DouyinWriteVideoNote(id, r, data); } catch { }
                 DouyinTrimVideoCache(id);
@@ -252,6 +265,12 @@ namespace XiaoxiaoZhuochong
             public string Author = "";
             public string Description = "";
             public double Duration;
+            public string Category = "";
+            public string DetailSummary = "";
+            public string DetailScreenshot = "";
+            public readonly List<string> Tags = new List<string>();
+            public readonly List<string> MatchedKeywords = new List<string>();
+            public bool PreferenceMatch;
         }
 
         // ------------------------------------------------------------ 辅助进程
@@ -370,6 +389,18 @@ namespace XiaoxiaoZhuochong
                     if (Path.GetFileNameWithoutExtension(recs[i]) == keepId) continue;
                     try { Directory.Delete(recs[i], true); } catch { }
                     try { File.Delete(recs[i].Substring(0, recs[i].Length - 4) + ".audio.wav"); } catch { }
+                }
+                // 详情页截图只留最近 10 张，避免 data\douyin_videos 越攒越大。
+                List<string> shots = new List<string>(Directory.GetFiles(dir, "*.detail.jpg"));
+                shots.Sort(delegate(string a, string b)
+                {
+                    return File.GetLastWriteTime(b).CompareTo(File.GetLastWriteTime(a));
+                });
+                for (int i = 0; i < shots.Count; i++)
+                {
+                    if (shots.Count - i <= 10) break;
+                    if (Path.GetFileNameWithoutExtension(shots[i]).Replace(".detail", "") == keepId) continue;
+                    try { File.Delete(shots[i]); } catch { }
                 }
             }
             catch { }

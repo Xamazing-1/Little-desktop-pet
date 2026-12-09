@@ -29,6 +29,7 @@ namespace XiaoxiaoZhuochong
             public string Title = "";
             public string Author = "";
             public string Description = "";
+            public readonly List<string> Tags = new List<string>();
         }
 
         private DispatcherTimer autoDouyinTimer;
@@ -188,7 +189,15 @@ namespace XiaoxiaoZhuochong
                         if(line.length>=3&&line.length<=80){title=line;break;}
                     }
                 }
-                return btoa(unescape(encodeURIComponent([href,title,author,desc].join('\n'))));
+                var tags=[];
+                var tas=card.querySelectorAll('[data-e2e=""video-tag""],[data-e2e=""video-hashtag""],a[href*=""/search/""]');
+                for(var ti=0;ti<tas.length&&tags.length<12;ti++){
+                    var tt=(tas[ti].innerText||tas[ti].textContent||'').trim();
+                    if(!tt||tt.length>24) continue;
+                    if(tags.indexOf(tt)<0) tags.push(tt);
+                }
+                function one(s){return (s||'').replace(/[\r\n\t]+/g,' ').trim();}
+                return btoa(unescape(encodeURIComponent([href,one(title),one(author),one(desc),tags.join('|')].join('\n'))));
             }catch(e){return btoa('');}
         })()";
 
@@ -353,6 +362,11 @@ namespace XiaoxiaoZhuochong
             c.Title = VideoLogic.CleanVideoTitle(lines[1]);
             c.Author = VideoLogic.CleanPromptText(lines[2], 40);
             c.Description = VideoLogic.CleanPromptText(lines[3], 200);
+            if (lines.Length > 4)
+            {
+                List<string> tags = DouyinPreferenceLogic.ParseTags(lines[4]);
+                for (int i = 0; i < tags.Count; i++) c.Tags.Add(tags[i]);
+            }
             return c;
         }
 
@@ -431,7 +445,12 @@ namespace XiaoxiaoZhuochong
 
         private async Task AutoDouyinSessionAsync()
         {
-            Log("auto douyin session start");
+            int shareMode = DouyinPreferenceLogic.RollShareMode(rnd);
+            List<string> preferenceKeywords = new List<string>(DouyinCfg.PreferenceKeywords);
+            bool wantKeyword = DouyinPreferenceLogic.ShouldSeekKeyword(shareMode, preferenceKeywords.Count);
+            Log("auto douyin session start shareMode=" + shareMode
+                + " keywordMode=" + (wantKeyword ? "yes" : "no")
+                + " preferences=" + preferenceKeywords.Count);
             bool shared = false;
             int learned = 0;
             try
@@ -460,6 +479,20 @@ namespace XiaoxiaoZhuochong
                         attempts++;
                         continue;
                     }
+                    List<string> feedHits;
+                    bool feedMatch = DouyinPreferenceLogic.MatchesPreference(
+                        (c.Title ?? "") + " " + (c.Description ?? "") + " " + string.Join(" ", c.Tags.ToArray()),
+                        preferenceKeywords, out feedHits);
+                    if (wantKeyword && !feedMatch && attempts < 6)
+                    {
+                        // 抽到 1 时先翻几条找关键词标签；找不到再回到随机视频，
+                        // 但这一轮仍然只分享命中的，不硬把无关视频说成偏好。
+                        Log("auto douyin preference skip " + ChatLogic.Shorten(c.Title, 40));
+                        seen.Add(c.Url);
+                        await AutoDouyinScrollAsync();
+                        attempts++;
+                        continue;
+                    }
                     if (seen.Contains(c.Url) || VideoLearningHasUrl(c.Url))
                     {
                         await AutoDouyinScrollAsync();
@@ -468,7 +501,8 @@ namespace XiaoxiaoZhuochong
                     }
                     seen.Add(c.Url);
                     attempts++;
-                    Log("auto douyin watch " + ChatLogic.Shorten(c.Title, 60) + " " + c.Url);
+                    Log("auto douyin watch " + ChatLogic.Shorten(c.Title, 60) + " " + c.Url
+                        + " feedMatch=" + feedMatch + " hits=" + feedHits.Count);
                     VideoUnderstandingResult vr = await DouyinUnderstandVideoAsync("自己", c.Url, c.Title, true, 55);
 
                     // ===== 修改位置：单条视频三阶段收尾 =====
@@ -477,16 +511,29 @@ namespace XiaoxiaoZhuochong
                     bool recognized = vr != null && vr.Recorded && !string.IsNullOrEmpty(vr.Url);
                     bool remembered = false;
                     bool reacted = false;
+                    bool keywordMatch = feedMatch;
+                    if (vr != null)
+                    {
+                        if (vr.PreferenceMatch) keywordMatch = true;
+                        if (!keywordMatch && preferenceKeywords.Count > 0)
+                        {
+                            List<string> detailHits;
+                            keywordMatch = DouyinPreferenceLogic.MatchesPreference(
+                                (vr.Title ?? "") + " " + (vr.Category ?? "") + " " + string.Join(" ", vr.Tags.ToArray()),
+                                preferenceKeywords, out detailHits);
+                        }
+                    }
                     if (recognized)
                     {
                         remembered = await VideoLearningRecordSelfAsync(vr);
                         if (remembered)
                         {
                             learned++;
-                            Log("auto douyin learned " + ChatLogic.Shorten(vr.Title, 60));
+                            Log("auto douyin learned " + ChatLogic.Shorten(vr.Title, 60)
+                                + " category=" + (vr.Category ?? "") + " match=" + keywordMatch);
                             if (!shared && !ShouldStopAutoDouyin())
                             {
-                                shared = await AutoDouyinMaybeShareAsync(vr);
+                                shared = await AutoDouyinMaybeShareAsync(vr, shareMode, keywordMatch);
                             }
                             // 分享分流/不分享都算“反应完成”；真正需要停止的由下一行统一拦截。
                             reacted = true;
@@ -542,11 +589,18 @@ namespace XiaoxiaoZhuochong
 
         // ------------------------------------------------------------ 分享
 
-        private async Task<bool> AutoDouyinMaybeShareAsync(VideoUnderstandingResult vr)
+        private async Task<bool> AutoDouyinMaybeShareAsync(VideoUnderstandingResult vr, int shareMode, bool keywordMatch)
         {
             if (vr == null || string.IsNullOrEmpty(vr.Url)) return false;
             if (DateTime.Now < nextAutoShare) return false;
             if (string.Equals(lastAutoShareUrl, vr.Url, StringComparison.OrdinalIgnoreCase)) return false;
+            int preferenceCount = DouyinCfg.PreferenceKeywords.Count;
+            if (!DouyinPreferenceLogic.ShouldShare(shareMode, keywordMatch, preferenceCount))
+            {
+                Log("auto douyin share skip preference mode=" + shareMode
+                    + " match=" + keywordMatch + " count=" + preferenceCount);
+                return false;
+            }
             if (!DouyinCfg.AutoSend)
             {
                 Log("auto douyin share skip autosend=off");
@@ -885,6 +939,8 @@ namespace XiaoxiaoZhuochong
                 string persona = profile != null ? ChatPersona.SafePersona(profile.Persona) : "";
                 string growth = profile != null ? ChatPersona.PersonaGrowthForPrompt(profile.PersonaGrowth) : "";
                 string facts = note != null && note.Facts != null ? string.Join("；", note.Facts) : "";
+                string category = VideoLogic.CleanPromptText(vr.Category, 20);
+                string tags = VideoLogic.CleanPromptText(string.Join("、", vr.Tags.ToArray()), 80);
                 string mem = LoadMemorySummary();
                 string details = BuildMemoryDetails((vr.Title ?? "") + " " + (vr.Author ?? ""), MemorySnapshot());
                 string recentChat = RecentChatDigest(6, 420);
@@ -895,11 +951,14 @@ namespace XiaoxiaoZhuochong
                     + "你刚刚自己刷抖音，看完一个视频，想把第一反应发给「" + user + "」。"
                     + "用第一人称写 2-3 句，像真人看完后随口说的：先说你看到的画面、角色、动作，"
                     + "或材料里明确出现的台词，再说你当时的情绪，或者突然想到的事。"
+                    + "视频类型和标签只帮你判断内容，不要像报分类一样读出来；可以自然带到，但不要每句都提。"
                     + "可以短句、停顿、口头语，可以有一句没什么用的承接；不用总结，不用讲道理。"
                     + "必须提到材料里明确出现的一个画面、角色或动作；不要编造台词、对话、情节或没看到的东西；不要写链接。"
                     + "不要说“我分享给你”“想发给你看看”，不要提 AI、模型、程序、系统、助手、桌宠。";
                 string prompt = "视频标题：" + (vr.Title ?? "")
                     + "\n作者：" + (vr.Author ?? "")
+                    + (category.Length > 0 ? "\n视频类型：" + category : "")
+                    + (tags.Length > 0 ? "\n页面话题：" + tags : "")
                     + "\n我的视频笔记：" + facts
                     + "\n视频理解材料：" + VideoLogic.CleanPromptText(vr.Context ?? "", 600)
                     + (mem.Length > 0 ? "\n我记得的事：" + mem : "")
@@ -935,7 +994,10 @@ namespace XiaoxiaoZhuochong
                     string scene = "分享感想：她刚自己刷完一个抖音视频，给「"
                         + (profile != null && !string.IsNullOrEmpty(profile.UserName) ? profile.UserName : "对方")
                         + "」发第一反应；不是分享链接，不是分析报告，2-3 句口语。";
-                    string context = "标题：" + (vr.Title ?? "") + "\n" + (vr.Context ?? "");
+                    string context = "标题：" + (vr.Title ?? "")
+                        + "\n类型：" + (vr.Category ?? "")
+                        + "\n标签：" + string.Join("、", vr.Tags.ToArray())
+                        + "\n" + (vr.Context ?? "");
                     return ChatSelfCheck.Review(text, "（她刚自己刷完这个视频，准备发第一反应）", profile,
                         scene, context, 160);
                 }));

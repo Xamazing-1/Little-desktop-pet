@@ -16,6 +16,10 @@ namespace XiaoxiaoZhuochong
         public bool VideoLearn = true;
         // 空闲时自己刷推荐页、看视频并学习；不影响聊天和手动操作。
         public bool AutoBrowse = true;
+        // 分享前抽到 1 时优先找这些关键词相关的视频；为空不启用偏好。
+        public readonly List<string> PreferenceKeywords = new List<string>();
+        // 上次启动发的问候，用来避免每次开机同一句。
+        public string LastGreeting = "";
         public readonly List<string> Allowed = new List<string>();
 
         public static string ConfigPath
@@ -68,6 +72,27 @@ namespace XiaoxiaoZhuochong
             }
         }
 
+        public bool HasPreference(string keyword)
+        {
+            string v = DouyinPreferenceLogic.CleanKeyword(keyword);
+            if (v.Length == 0) return false;
+            for (int i = 0; i < PreferenceKeywords.Count; i++)
+                if (string.Equals(PreferenceKeywords[i], v, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        public void SetPreferences(IEnumerable<string> keywords)
+        {
+            PreferenceKeywords.Clear();
+            if (keywords == null) return;
+            foreach (string raw in keywords)
+            {
+                string v = DouyinPreferenceLogic.CleanKeyword(raw);
+                if (v.Length == 0 || HasPreference(v)) continue;
+                PreferenceKeywords.Add(v);
+            }
+        }
+
         internal void ReadLines(string[] lines)
         {
             if (lines == null) return;
@@ -95,6 +120,19 @@ namespace XiaoxiaoZhuochong
                 {
                     AutoBrowse = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase));
                 }
+                else if (key == "last_greeting")
+                {
+                    LastGreeting = val;
+                }
+                else if (key == "prefer" || key == "preference" || key == "keyword")
+                {
+                    string[] parts = val.Split('|');
+                    for (int k = 0; k < parts.Length; k++)
+                    {
+                        string v = DouyinPreferenceLogic.CleanKeyword(parts[k]);
+                        if (v.Length > 0 && !HasPreference(v)) PreferenceKeywords.Add(v);
+                    }
+                }
                 else if (key == "allow" || key == "allowed")
                 {
                     // 兼容早期用 | 分隔的一行写法
@@ -116,6 +154,8 @@ namespace XiaoxiaoZhuochong
             lines.Add("auto_reply=" + (AutoReply ? "1" : "0"));
             lines.Add("video_learn=" + (VideoLearn ? "1" : "0"));
             lines.Add("auto_browse=" + (AutoBrowse ? "1" : "0"));
+            if (!string.IsNullOrEmpty(LastGreeting)) lines.Add("last_greeting=" + LastGreeting);
+            for (int i = 0; i < PreferenceKeywords.Count; i++) lines.Add("prefer=" + PreferenceKeywords[i]);
             for (int i = 0; i < Allowed.Count; i++) lines.Add("allow=" + Allowed[i]);
             return lines.ToArray();
         }

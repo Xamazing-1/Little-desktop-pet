@@ -1,7 +1,7 @@
 # 小小桌宠 安装包构建（Setup.cs 内嵌 payload.zip + uninstall.exe）
 # 用法： pwsh -File <仓库>\src\installer\build_installer.ps1 [-Version 1.2] [-OutDir <输出目录>]
 param(
-    [string]$Version = "1.8.0",
+    [string]$Version = "1.9.0",
     [string]$OutDir = ""
 )
 $ErrorActionPreference = "Stop"
@@ -61,3 +61,4 @@ Remove-Item $Payload -Force -ErrorAction SilentlyContinue
 $fi = Get-Item $OutExe
 "payload files : $payloadFiles  zip " + $payloadMB + "MB"
 "installer     : " + $fi.FullName + "  " + [math]::Round($fi.Length / 1MB, 1) + "MB  " + $fi.LastWriteTime
+

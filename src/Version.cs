@@ -21,18 +21,19 @@
 // v1.7.0 = 对话自检：模型每句输出先判定是否符合人设和真人说话，不合格再由模型改写；主对话、抖音私信、刷视频感想共用，带确定性兜底。
 // v1.7.1 = 性能底座：帧缓存 LRU/按需加载、长动作 Pin 后释放；抖音轮询自适应退避；记忆 7/15/30 天到期归档压缩；提示词只带相关记忆和预算内历史；临时文件定时清理。
 // v1.8.0 = 主动陪伴与定时分享：抖音消息 60 分钟没发出时主动冒泡；启动即刷并分享，之后按分享完成时间每 10 分钟一次、次数不设上限；视频/对话/使用者分享内容进入最近见识并反哺聊天；进程或系统内存吃紧时软关闭，连续回到低水位后自动恢复。
+// v1.9.0 = 抖音偏好与网页录屏：启动问候多文案轮换；视频理解改为保留详情页的网页录屏，观看前截详情页判断类型并提取话题标签；菜单可设关键词偏好，分享前按 1/2/3 抽签，抽到 1 优先找相关视频，2/3 随机分享；类型和标签写入视频笔记并辅助分享文案。
 
 using System.Reflection;
 
-[assembly: AssemblyVersion("1.8.0.0")]
-[assembly: AssemblyFileVersion("1.8.0.0")]
-[assembly: AssemblyInformationalVersion("v1.8.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyFileVersion("1.9.0.0")]
+[assembly: AssemblyInformationalVersion("v1.9.0")]
 
 namespace XiaoxiaoZhuochong
 {
     internal static class AppInfo
     {
-        public const string Version = "v1.8.0";
+        public const string Version = "v1.9.0";
         public const string Name = "小小桌宠";
     }
 }

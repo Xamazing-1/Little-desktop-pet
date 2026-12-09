@@ -1,6 +1,6 @@
-// 小小桌宠 · 视频理解第一步：录屏，不再下载原视频
-// 打开抖音视频页，把播放器铺满一个屏幕外的 WebView2 窗口，
-// 一边采集 WebView 画面（JPEG 序列），一边用 WASAPI loopback 录系统声音。
+// 小小桌宠 · 视频理解第一步：网页录屏，不单独录播放器
+// 打开抖音视频详情页，保留页面里的标题、话题和文案，一边采集网页画面（JPEG 序列），
+// 一边用 WASAPI loopback 录系统声音；观看前先截详情页做类型判断。
 // 录完把帧序列和 wav 交给 videohelper，由它做抽关键帧、OCR 和语音转写。
 
 using System;
@@ -74,7 +74,7 @@ namespace XiaoxiaoZhuochong
                 else
                 {
                     w = new Window();
-                    w.Title = "抖音视频录屏";
+                    w.Title = "抖音网页录屏";
                     w.Width = 540;
                     w.Height = 960;
                     w.Left = 0;
@@ -116,6 +116,42 @@ namespace XiaoxiaoZhuochong
                 if (!durationKnown) duration = 60;
                 info.Duration = duration;
 
+                // 先在详情页截一张图，读完标题/标签/类型再开始看。
+                // 这一步只对独立网页（自己刷到的视频、分享链接）做；聊天弹层没有稳定标签区，跳过。
+                if (!reuse)
+                {
+                    string detailShot = await DouyinCaptureDetailScreenshotAsync(web, id, dir);
+                    if (detailShot.Length > 0)
+                    {
+                        info.DetailScreenshot = detailShot;
+                        string visionCategory = "";
+                        try
+                        {
+                            if (VisionEngine.Enabled && VisionEngine.Available)
+                            {
+                                visionCategory = await Task.Run(new Func<string>(delegate
+                                {
+                                    return VisionEngine.DescribeVideoCategory(detailShot);
+                                }));
+                            }
+                        }
+                        catch (Exception ex) { Log("douyin detail vision fail " + ex.Message); }
+                        DouyinDetailInfo detailInfo = DouyinPreferenceLogic.AnalyzeDetail(
+                            info.Title, info.Author, info.Description, info.Tags,
+                            (visionCategory + " " + info.Description), DouyinCfg.PreferenceKeywords);
+                        info.Category = detailInfo.Category;
+                        info.DetailSummary = detailInfo.Summary;
+                        info.PreferenceMatch = detailInfo.PreferenceMatch;
+                        for (int ti = 0; ti < detailInfo.Tags.Count; ti++)
+                            if (!info.Tags.Contains(detailInfo.Tags[ti])) info.Tags.Add(detailInfo.Tags[ti]);
+                        for (int ti = 0; ti < detailInfo.MatchedKeywords.Count; ti++)
+                            info.MatchedKeywords.Add(detailInfo.MatchedKeywords[ti]);
+                        Log("douyin detail analyzed id=" + id + " category=" + info.Category
+                            + " tags=" + info.Tags.Count + " match=" + info.PreferenceMatch
+                            + " vision=" + ChatLogic.Shorten(visionCategory, 30));
+                    }
+                }
+
                 int vw = (int)await DouyinEvalNumberAsync(web, "document.querySelector('video')?document.querySelector('video').videoWidth:0");
                 int vh = (int)await DouyinEvalNumberAsync(web, "document.querySelector('video')?document.querySelector('video').videoHeight:0");
                 int targetW = 540, targetH = 960;
@@ -124,9 +160,16 @@ namespace XiaoxiaoZhuochong
                     if (vw >= vh) { targetW = 960; targetH = Math.Max(360, (int)Math.Round(960.0 * vh / vw)); }
                     else { targetH = 960; targetW = Math.Max(360, (int)Math.Round(960.0 * vw / vh)); }
                 }
+                // 网页录屏要留出下方文案/话题区，不能只截一块播放器。
+                int pageH = targetH;
+                if (!reuse)
+                {
+                    pageH = Math.Min(1180, targetH + 260);
+                    if (pageH < 640) pageH = 640;
+                }
                 try
                 {
-                    if (w != null) w.Dispatcher.Invoke(new Action(delegate { w.Width = targetW; w.Height = targetH; }));
+                    if (w != null) w.Dispatcher.Invoke(new Action(delegate { w.Width = targetW; w.Height = pageH; }));
                 }
                 catch { }
                 await Task.Delay(400);
@@ -158,8 +201,8 @@ namespace XiaoxiaoZhuochong
                     }
                 }
 
-                // 播放器铺满窗口，去掉页面其余部分，录屏里只留视频画面。
-                // 弹层本身已经全屏时不要再拆 DOM：把 video 挪出 React 容器会导致 CapturePreview 录到黑屏。
+                // 网页录屏：不把播放器 fixed 铺满，保留详情页和话题区；聊天弹层已经全屏时
+                // 不要拆 DOM，否则 CapturePreview 会录到黑屏。
                 string prep = reuse
                     ? @"(function(){
                         try{
@@ -180,19 +223,17 @@ namespace XiaoxiaoZhuochong
                             if(!v) return '';
                             document.documentElement.style.background='#000';
                             document.body.style.background='#000';
-                            document.body.style.overflow='hidden';
                             v.controls=false;
                             v.loop=false;
                             v.muted=false;
                             v.volume=1;
-                            v.style.position='fixed';
-                            v.style.left='0';
-                            v.style.top='0';
-                            v.style.width='100vw';
-                            v.style.height='100vh';
+                            // 不把播放器 fixed 铺满窗口：保留网页原本的详情/话题区，
+                            // CapturePreview 录到的是“网页”，不是单独的一块视频。
+                            v.style.width='100%';
+                            v.style.maxHeight='68vh';
                             v.style.objectFit='contain';
                             v.style.background='#000';
-                            v.style.zIndex='2147483647';
+                            try{ v.scrollIntoView({block:'start'}); }catch(e){}
                             try{ v.currentTime=0; }catch(e){}
                             try{ v.play(); }catch(e){}
                             return 'ok';
@@ -302,6 +343,51 @@ namespace XiaoxiaoZhuochong
             }
         }
 
+        private async Task<string> DouyinCaptureDetailScreenshotAsync(WebView2 web, string id, string dir)
+        {
+            string path = Path.Combine(dir, id + ".detail.jpg");
+            try
+            {
+                // 把文案/话题区滚到视口中间，截到的是“详情页”，不只是播放器画面。
+                await DouyinEvalWebAsync(web, @"(function(){
+                    try{
+                        var e=document.querySelector('[data-e2e=""video-desc""],[data-e2e=""feed-video-desc""],[data-e2e=""video-detail""]');
+                        if(!e) return '0';
+                        e.scrollIntoView({block:'center'});
+                        return '1';
+                    }catch(e){return '0';}
+                })()");
+                await Task.Delay(650);
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, ms);
+                    byte[] bytes = ms.ToArray();
+                    if (bytes.Length < 1024) return "";
+                    File.WriteAllBytes(path, bytes);
+                }
+                try
+                {
+                    await DouyinEvalWebAsync(web, @"(function(){
+                        try{
+                            var s=document.scrollingElement||document.documentElement;
+                            if(s) s.scrollTop=0;
+                            window.scrollTo(0,0);
+                            return '1';
+                        }catch(e){return '0';}
+                    })()");
+                    await Task.Delay(250);
+                }
+                catch { }
+                Log("douyin detail shot id=" + id + " bytes=" + new FileInfo(path).Length);
+                return path;
+            }
+            catch (Exception ex)
+            {
+                Log("douyin detail shot fail " + ex.Message);
+                return "";
+            }
+        }
+
         private static async Task<VideoPageInfo> DouyinReadVideoMetaAsync(WebView2 web)
         {
             string meta = await DouyinEvalWebB64Async(web, @"(function(){
@@ -322,7 +408,15 @@ namespace XiaoxiaoZhuochong
                     if(!title) title=document.title||'';
                     var author=txt(['[data-e2e=video-author]','[data-e2e=author-name]','[data-e2e=user-name]']);
                     var desc=txt(['[data-e2e=video-desc]','[data-e2e=feed-video-desc]']);
-                    return btoa(unescape(encodeURIComponent([src,title,author,desc].join('\n'))));
+                    var tags=[];
+                    var tas=document.querySelectorAll('[data-e2e=""video-tag""],[data-e2e=""video-hashtag""],a[href*=""/search/""]');
+                    for(var ti=0;ti<tas.length&&tags.length<12;ti++){
+                        var tt=(tas[ti].innerText||tas[ti].textContent||'').trim();
+                        if(!tt||tt.length>24) continue;
+                        if(tags.indexOf(tt)<0) tags.push(tt);
+                    }
+                    function one(s){return (s||'').replace(/[\r\n\t]+/g,' ').trim();}
+                    return btoa(unescape(encodeURIComponent([src,one(title),one(author),one(desc),tags.join('|')].join('\n'))));
                 }catch(e){return btoa('');}
             })()");
             string[] parts = (meta ?? "").Split('\n');
@@ -331,6 +425,11 @@ namespace XiaoxiaoZhuochong
             if (parts.Length > 1) info.Title = parts[1].Trim();
             if (parts.Length > 2) info.Author = parts[2].Trim();
             if (parts.Length > 3) info.Description = parts[3].Trim();
+            if (parts.Length > 4)
+            {
+                List<string> tags = DouyinPreferenceLogic.ParseTags(parts[4]);
+                for (int i = 0; i < tags.Count; i++) info.Tags.Add(tags[i]);
+            }
             return info;
         }
 

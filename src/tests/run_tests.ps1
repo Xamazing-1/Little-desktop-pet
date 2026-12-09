@@ -31,6 +31,7 @@ $files = @(
     (Join-Path $src "DouyinChatLog.cs"),
     (Join-Path $src "DouyinShareLogic.cs"),
     (Join-Path $src "DouyinAutoLogic.cs"),
+    (Join-Path $src "DouyinPreferenceLogic.cs"),
     (Join-Path $src "SocialPingLogic.cs"),
     (Join-Path $src "MemoryGuardLogic.cs"),
     (Join-Path $src "VideoLogic.cs"),
