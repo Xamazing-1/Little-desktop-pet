@@ -131,8 +131,7 @@ namespace XiaoxiaoZhuochong
             double minutes = Math.Max(0.0, (now - startedAt).TotalSeconds) / 60.0;
             return AppInfo.Version + " · 运行 " + minutes.ToString("0") + " 分钟 · 内存 " + mem + " MB · 帧耗时 "
                 + (tickCostMsEma < 0 ? 0.0 : tickCostMsEma).ToString("0.0") + " ms · 异常 "
-                + errorTotal + " 次 · 素材 " + frames.Count + " 帧" + (degraded ? " · 已降级" : "")
-                + SoftCloseStatusText();
+                + errorTotal + " 次 · 素材 " + frames.Count + " 帧" + (degraded ? " · 已降级" : "");
         }
 
         private void ReportMetrics()

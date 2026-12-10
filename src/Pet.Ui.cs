@@ -398,11 +398,6 @@ namespace XiaoxiaoZhuochong
         private void UpdateTrayTip()
         {
             if (notify == null) return;
-            if (softClosed)
-            {
-                notify.Text = "小小桌宠 · 内存紧张，先歇一会儿";
-                return;
-            }
             notify.Text = frames.ContainsKey("idle")
                 ? "小小桌宠 · " + ChatPersona.SafePetName(profile.PetName)
                 : "小小桌宠 · 正在准备第一帧";
@@ -710,12 +705,6 @@ namespace XiaoxiaoZhuochong
 
         private void ShowFromTray()
         {
-            if (softClosed)
-            {
-                // 用户主动点托盘就手动唤醒；内存仍然吃紧时，watchdog 会再把她收起来。
-                ExitSoftClose(true, PrivateMemoryBytes(), AvailablePhysicalBytes());
-                return;
-            }
             if (!IsVisible) Show();
             SyncTimerInterval();
             Activate();

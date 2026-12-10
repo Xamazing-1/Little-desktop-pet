@@ -74,7 +74,6 @@ namespace XiaoxiaoZhuochong.Tests
             TestDouyinAuto();
             TestDouyinPreference();
             TestSocialPing();
-            TestMemoryGuard();
             TestDouyinChatLog();
             TestDouyinShare();
             TestVideoLogic();
@@ -956,28 +955,6 @@ namespace XiaoxiaoZhuochong.Tests
                 True("主动消息不出现模型", line.IndexOf("模型", StringComparison.Ordinal) < 0, line);
                 True("主动消息不出现程序", line.IndexOf("程序", StringComparison.Ordinal) < 0, line);
             }
-        }
-
-        // ---------------------------------------------------------------- 内存软关闭
-        private static void TestMemoryGuard()
-        {
-            long mb = 1024L * 1024L;
-            long gb = 1024L * mb;
-            True("进程私有内存过高要软关闭",
-                MemoryGuardLogic.ShouldSoftClose(500 * mb, 8 * gb), null);
-            True("系统可用内存过低要软关闭",
-                MemoryGuardLogic.ShouldSoftClose(100 * mb, 400 * mb), null);
-            True("内存正常不软关闭",
-                !MemoryGuardLogic.ShouldSoftClose(100 * mb, 8 * gb), null);
-            True("低水位可以恢复",
-                MemoryGuardLogic.CanRecover(200 * mb, 2 * gb), null);
-            True("进程内存还高不能恢复",
-                !MemoryGuardLogic.CanRecover(500 * mb, 8 * gb), null);
-            True("系统可用内存不足不能恢复",
-                !MemoryGuardLogic.CanRecover(200 * mb, 900 * mb), null);
-            True("连续三次低水位才恢复",
-                !MemoryGuardLogic.ShouldRecover(MemoryGuardLogic.RecoverStreak - 1)
-                && MemoryGuardLogic.ShouldRecover(MemoryGuardLogic.RecoverStreak), null);
         }
 
         // ---------------------------------------------------------------- 抖音私信记忆格式

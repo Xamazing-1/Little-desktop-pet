@@ -471,7 +471,6 @@ private double hungerBase = 22.0;
             ClampToScreen();
             if (AffTier() == 0) GoCorner(false);      // 抗拒期只在右下角蹲着
             BuildTray();
-            StartMemoryGuard();
             DouyinStartupAsync();
             if (AffTier() == 0)
                 Say("……哼。", 4.0);
@@ -501,7 +500,6 @@ private double hungerBase = 22.0;
             closingApp = true;
             HideChat();
             StopAutoDouyin();
-            StopMemoryGuard();
             StopDouyinMonitor();
             AiEngine.Stop();            // 把 llama-server 一起带走，别留后台进程
             VisionEngine.Stop();        // 视觉模型也是按需起的，退出时一起收掉
@@ -518,7 +516,6 @@ private double hungerBase = 22.0;
             closingApp = true;
             HideChat();
             StopAutoDouyin();
-            StopMemoryGuard();
             StopDouyinMonitor();
             AiEngine.Stop();
             VisionEngine.Stop();

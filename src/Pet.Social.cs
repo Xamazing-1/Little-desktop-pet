@@ -45,7 +45,6 @@ namespace XiaoxiaoZhuochong
                 return;
             }
             if (now < nextSocialPingAt) return;
-            if (softClosed) return;
             if (IsChatOpen() || autoDouyinBusy) return;
             if (chatBusy || memoryBusy || personaBusy || douyinVideoBusy) return;
             if (state == St.Crying || state == St.AskHug) return;

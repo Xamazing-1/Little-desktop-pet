@@ -117,7 +117,6 @@ namespace XiaoxiaoZhuochong
 
         private bool ShouldStopAutoDouyin()
         {
-            if (softClosed) return true;
             if (autoDouyinStopRequested) return true;
             if (!DouyinCfg.AutoBrowse) return true;
             if (IsChatOpen()) return true;
