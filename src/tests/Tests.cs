@@ -74,6 +74,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestDouyinAuto();
             TestDouyinPreference();
             TestSocialPing();
+            TestFarm();
             TestDouyinChatLog();
             TestDouyinShare();
             TestVideoLogic();
@@ -954,6 +955,42 @@ namespace XiaoxiaoZhuochong.Tests
                 True("主动消息不自称助手", line.IndexOf("助手", StringComparison.Ordinal) < 0, line);
                 True("主动消息不出现模型", line.IndexOf("模型", StringComparison.Ordinal) < 0, line);
                 True("主动消息不出现程序", line.IndexOf("程序", StringComparison.Ordinal) < 0, line);
+            }
+        }
+
+        // ---------------------------------------------------------------- 微信版农场
+        private static void TestFarm()
+        {
+            Eq("Farm 完整流程参数",
+                "-q -log \"C:\\t\\farm.log\" -out \"C:\\t\\shortcut\"",
+                FarmLogic.BuildArgs(false, @"C:\t\farm.log", @"C:\t\shortcut"));
+            Eq("Farm 只点进入微信参数",
+                "-q -enter -log \"C:\\t\\farm.log\" -out \"C:\\t\\shortcut\"",
+                FarmLogic.BuildArgs(true, @"C:\t\farm.log", @"C:\t\shortcut"));
+            Eq("Farm 模板数量", 6, FarmLogic.TemplateNames.Length);
+            Eq("Farm 模板资源名", "farm/素材/回家.png", FarmLogic.TemplateEntry("回家"));
+            True("Farm 成功说法提农场",
+                FarmLogic.ResultLine(0, false).IndexOf("农场", StringComparison.Ordinal) >= 0, null);
+            True("Farm 只点进入微信成功",
+                FarmLogic.ResultLine(0, true).IndexOf("微信", StringComparison.Ordinal) >= 0, null);
+            True("Farm 卡登录有提示",
+                FarmLogic.ResultLine(6, false).IndexOf("进入微信", StringComparison.Ordinal) >= 0, null);
+            True("Farm 找不到微信有提示",
+                FarmLogic.ResultLine(3, false).IndexOf("微信", StringComparison.Ordinal) >= 0, null);
+            True("Farm 未知码兜底带回码",
+                FarmLogic.ResultLine(99, false).IndexOf("99", StringComparison.Ordinal) >= 0, null);
+            True("Farm 解包失败有说法", FarmLogic.ResultLine(FarmLogic.ExitPayloadMissing, false).Length > 0, null);
+            True("Farm 启动失败有说法", FarmLogic.ResultLine(FarmLogic.ExitStartFailed, false).Length > 0, null);
+
+            string[] spoken = new string[]
+            {
+                FarmLogic.ResultLine(0, false), FarmLogic.ResultLine(0, true),
+                FarmLogic.ResultLine(6, false), FarmLogic.ResultLine(9, false)
+            };
+            for (int i = 0; i < spoken.Length; i++)
+            {
+                True("Farm 说人话不自称助手", spoken[i].IndexOf("助手", StringComparison.Ordinal) < 0, spoken[i]);
+                True("Farm 说人话不提程序", spoken[i].IndexOf("程序", StringComparison.Ordinal) < 0, spoken[i]);
             }
         }
 

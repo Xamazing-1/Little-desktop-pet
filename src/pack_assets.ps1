@@ -1,4 +1,4 @@
-﻿# 小小桌宠 · 生成内置资源包 assets.pak
+# 小小桌宠 · 生成内置资源包 assets.pak
 # 只收集运行时会用到的帧、字体、图标、对话框和说明；开发素材不进包。
 # 产物：src\build\assets.pak，由 build_single.ps1 用 csc /resource 嵌进 exe。
 # 这是自定义的只读包（XXPK1），比 ZIP 少一层运行时解析，读取更稳、启动更省内存。
@@ -49,6 +49,14 @@ Add-File (Join-Path $Root "assets\fonts\OFL.txt") "fonts/OFL.txt" "fonts"
 Add-File (Join-Path $Root "assets\tray.ico") "tray.ico" "root"
 Add-File (Join-Path $Root "使用说明.txt") "使用说明.txt" "root"
 
+# 4) QQ农场一键长草（微信版）：内嵌独立小工具 exe 与六个模板
+# 运行时由 Pet.Farm.cs 解到本机缓存再执行，发布目录仍然只有一个 小小桌宠.exe
+$farmDir = Join-Path $Root "assets\farm"
+Add-File (Join-Path $farmDir "QQ农场一键长草.exe") "farm/QQ农场一键长草.exe" "farm"
+foreach ($tplName in @("一键务农", "一键偷取", "领取按钮", "好友图标", "拜访按钮", "回家")) {
+    Add-File (Join-Path $farmDir "素材\$tplName.png") ("farm/素材/" + $tplName + ".png") "farm"
+}
+
 $manifest = [ordered]@{
     name = "Xiaoxiao Desktop Pet runtime assets"
     version = 1
@@ -58,7 +66,8 @@ $manifest = [ordered]@{
         @{ name = "ui"; path = "ui"; count = 1 },
         @{ name = "fx"; path = "fx"; count = 1 },
         @{ name = "fonts"; path = "fonts"; count = 2 },
-        @{ name = "root"; path = "."; count = 2 }
+        @{ name = "root"; path = "."; count = 2 },
+        @{ name = "farm"; path = "farm"; count = 7 }
     )
 }
 $manifestPath = Join-Path $outDir "assets_manifest.json"

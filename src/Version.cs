@@ -23,18 +23,19 @@
 // v1.8.0 = 主动陪伴与定时分享：抖音消息 60 分钟没发出时主动冒泡；启动即刷并分享，之后按分享完成时间每 10 分钟一次、次数不设上限；视频/对话/使用者分享内容进入最近见识并反哺聊天；进程或系统内存吃紧时软关闭，连续回到低水位后自动恢复（v1.9.1 已移除）。
 // v1.9.0 = 抖音偏好与网页录屏：启动问候多文案轮换；视频理解改为保留详情页的网页录屏，观看前截详情页判断类型并提取话题标签；菜单可设关键词偏好，分享前按 1/2/3 抽签，抽到 1 优先找相关视频，2/3 随机分享；类型和标签写入视频笔记并辅助分享文案。
 // v1.9.1 = 移除后台内存软关闭：不再因进程或系统可用内存到阈值而收进托盘、停动画、停自动抖音和聊天；托盘双击恢复为普通显示窗口。
+// v1.10.0 = 新增「QQ农场一键长草（微信版）」：小工具与模板嵌入 exe；右键可自动完成微信 → 发现 → 小程序 → QQ经典农场 → 务农/偷取/领礼包/拜访/回家；执行时收进托盘并暂停自主刷抖音，结束按退出码回报结果，退出桌宠时结束小工具。
 
 using System.Reflection;
 
-[assembly: AssemblyVersion("1.9.1.0")]
-[assembly: AssemblyFileVersion("1.9.1.0")]
-[assembly: AssemblyInformationalVersion("v1.9.1")]
+[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyFileVersion("1.10.0.0")]
+[assembly: AssemblyInformationalVersion("v1.10.0")]
 
 namespace XiaoxiaoZhuochong
 {
     internal static class AppInfo
     {
-        public const string Version = "v1.9.1";
+        public const string Version = "v1.10.0";
         public const string Name = "小小桌宠";
     }
 }

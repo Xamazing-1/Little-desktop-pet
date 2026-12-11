@@ -1,4 +1,4 @@
-﻿// 小小桌宠 · 主窗口：字段、构造、Tick 主循环、鼠标输入、尺寸锚点
+// 小小桌宠 · 主窗口：字段、构造、Tick 主循环、鼠标输入、尺寸锚点
 // 小小桌宠 · 桌面宠物主程序
 // 素材与动作来自 Wallpaper Engine 工程 3820189840 的图鲸鲸立绘。
 // 编译：见 src\build.bat（.NET Framework 4.8 + csc，无需安装任何运行时之外的依赖）
@@ -499,6 +499,7 @@ private double hungerBase = 22.0;
         {
             closingApp = true;
             HideChat();
+            StopFarmRun();              // 农场小工具是独立进程，别让它继续点鼠标
             StopAutoDouyin();
             StopDouyinMonitor();
             AiEngine.Stop();            // 把 llama-server 一起带走，别留后台进程
@@ -515,6 +516,7 @@ private double hungerBase = 22.0;
         {
             closingApp = true;
             HideChat();
+            StopFarmRun();              // 退出时把小工具一起收掉，别留后台点鼠标
             StopAutoDouyin();
             StopDouyinMonitor();
             AiEngine.Stop();

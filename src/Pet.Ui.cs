@@ -565,6 +565,15 @@ namespace XiaoxiaoZhuochong
             douyin.DropDownItems.Add(Mi("查看抖音聊天记忆…", delegate { OpenDouyinChatMemory(); }));
             m.Items.Add(douyin);
 
+            // 微信版农场：内嵌独立小工具，由桌宠打开微信并完成日常操作
+            WF.ToolStripMenuItem farm = new WF.ToolStripMenuItem("QQ农场一键长草（微信版）");
+            farm.DropDownItems.Add(Mi("去农场打理一下（自动）", delegate { StartFarmRun(); }));
+            farm.DropDownItems.Add(Mi("只点一下「进入微信」", delegate { StartFarmEnterOnly(); }));
+            farm.DropDownItems.Add(Sep());
+            farm.DropDownItems.Add(Mi("看看运行日志…", delegate { OpenFarmLog(); }));
+            farm.DropDownItems.Add(Mi("这个功能怎么用", delegate { ShowFarmHelp(); }));
+            m.Items.Add(farm);
+
             // 坐下 / 站起：同一时刻只留一个——站着只给「坐下」，坐着只给「站起来」
             sitMenuItem = (WF.ToolStripMenuItem)Mi("让她坐下", delegate { ToggleSit(); });
             m.Items.Add(sitMenuItem);
@@ -746,12 +755,3 @@ namespace XiaoxiaoZhuochong
 
     }
 }
-
-
-
-
-
-
-
-
-

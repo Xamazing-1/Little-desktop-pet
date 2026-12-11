@@ -33,6 +33,7 @@ $files = @(
     (Join-Path $src "DouyinAutoLogic.cs"),
     (Join-Path $src "DouyinPreferenceLogic.cs"),
     (Join-Path $src "SocialPingLogic.cs"),
+    (Join-Path $src "FarmLogic.cs"),
     (Join-Path $src "VideoLogic.cs"),
     (Join-Path $PSScriptRoot "Tests.cs")
 )

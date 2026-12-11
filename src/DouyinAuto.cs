@@ -93,6 +93,7 @@ namespace XiaoxiaoZhuochong
         private void MaybeStartAutoDouyin()
         {
             if (autoDouyinBusy) return;
+            if (farmBusy) return;   // 微信版农场在点微信/小程序，别跟她抢鼠标
             if (autoDouyinTask != null && !autoDouyinTask.IsCompleted) return;
             if (!DouyinCfg.AutoBrowse) return;
             DateTime now = DateTime.Now;
@@ -118,6 +119,7 @@ namespace XiaoxiaoZhuochong
         private bool ShouldStopAutoDouyin()
         {
             if (autoDouyinStopRequested) return true;
+            if (farmBusy) return true;   // 农场优先
             if (!DouyinCfg.AutoBrowse) return true;
             if (IsChatOpen()) return true;
             if (autoDouyinDebugForce || autoDouyinStartupKickPending) return false;
@@ -614,7 +616,7 @@ namespace XiaoxiaoZhuochong
             }
             string pet = (profile != null && !string.IsNullOrEmpty(profile.PetName)) ? profile.PetName : "大肥鱼";
             int score = DouyinAutoLogic.SelfScore(vr.Title, vr.Author, body, pet);
-            // 定时分享按用户要求“每次刷到都分享”，不再用兴趣分把普通视频挡掉；
+            // 定时分享对解析到视频 URL 的条目一律放行，不再用兴趣分把普通视频挡掉；
             // 分数只留着写日志，方便以后回看分享了什么。
             if (!DouyinAutoLogic.ShouldShareScheduled(vr.Title, vr.Url))
             {

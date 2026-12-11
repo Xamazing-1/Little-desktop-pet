@@ -61,7 +61,7 @@ namespace XiaoxiaoZhuochong
             return score >= 8;
         }
 
-        /// <summary>定时分享：只要解析到视频 URL，就按用户要求分享，不再被兴趣分挡住。</summary>
+        /// <summary>定时分享：只要解析到视频 URL 就分享，不再被兴趣分挡住。</summary>
         public static bool ShouldShareScheduled(string title, string url)
         {
             return !string.IsNullOrEmpty(url);
