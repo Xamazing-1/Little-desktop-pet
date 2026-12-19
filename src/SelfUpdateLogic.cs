@@ -1,0 +1,570 @@
+// 小小桌宠 · 自我更新纯逻辑（不碰 WPF、不直接联网，方便单元测试）
+// 每 30 分钟按「AI 记忆 / AI 情绪 / AI 架构」三个方向在 GitHub 找资料，
+// 交给本地模型提炼成几句能落地的小改进，再决定聊天提示词和本地模型参数要不要微调。
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace XiaoxiaoZhuochong
+{
+    internal sealed class GitHubRepoInfo
+    {
+        public string FullName = "";
+        public string Description = "";
+        public string HtmlUrl = "";
+        public string DefaultBranch = "main";
+        public string Language = "";
+        public string Topics = "";
+        public int Stars;
+        public string Topic = "";
+    }
+
+    internal sealed class SelfUpdateLearning
+    {
+        public readonly List<string> MemoryNotes = new List<string>();
+        public readonly List<string> EmotionNotes = new List<string>();
+        public readonly List<string> ArchitectureNotes = new List<string>();
+        public readonly List<string> PromptNotes = new List<string>();
+
+        public bool TuningSpecified;
+        public double Temperature = -1;
+        public double TopP = -1;
+        public int TopK = -1;
+        public double FrequencyPenalty = -1;
+        public int ContextSize = -1;
+    }
+
+    internal static class SelfUpdateLogic
+    {
+        public const int IntervalMinutes = 30;
+        public const int MaxSourcesPerRun = 3;
+        public const int MaxNotesPerCategory = 8;
+        public const int MaxPromptNotes = 8;
+        public const int MaxReadmeChars = 1200;
+        public const int MaxContextChars = 520;
+        public const int DefaultContextSize = 8192;
+        public const double DefaultTemperature = 0.9;
+        public const double DefaultTopP = 0.9;
+        public const int DefaultTopK = 50;
+        public const double DefaultFrequencyPenalty = 0.3;
+
+        private static readonly string[] MemoryQueries = new string[]
+        {
+            "ai agent memory", "llm long term memory", "ai memory architecture", "memory llm agent"
+        };
+        private static readonly string[] EmotionQueries = new string[]
+        {
+            "ai emotion", "llm emotion", "affective computing ai", "emotion ai companion"
+        };
+        private static readonly string[] ArchitectureQueries = new string[]
+        {
+            "ai agent architecture", "llm agent architecture", "ai architecture", "context engineering llm"
+        };
+
+        public static string BuildSearchUrl(string query, int page)
+        {
+            if (page < 1) page = 1;
+            if (page > 10) page = 10;
+            return "https://api.github.com/search/repositories?q=" + Uri.EscapeDataString(query ?? "")
+                + "&sort=stars&order=desc&per_page=6&page=" + page.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>每次轮换关键词，三类各搜一条，避免 30 分钟后搜到完全相同的结果。</summary>
+        public static string[] BuildSearchQueries(int cycle)
+        {
+            int i = cycle < 0 ? -cycle : cycle;
+            string[] result = new string[3];
+            result[0] = MemoryQueries[i % MemoryQueries.Length];
+            result[1] = EmotionQueries[(i + 1) % EmotionQueries.Length];
+            result[2] = ArchitectureQueries[(i + 2) % ArchitectureQueries.Length];
+            return result;
+        }
+
+        public static string[] TopicLabels = new string[] { "AI 记忆", "AI 情绪", "AI 架构" };
+
+        public static List<GitHubRepoInfo> ParseGithubSearch(string json, int max)
+        {
+            List<GitHubRepoInfo> result = new List<GitHubRepoInfo>();
+            try
+            {
+                Dictionary<string, object> root = MiniJson.AsObject(MiniJson.Parse(json));
+                if (root == null) return result;
+                List<object> items = MiniJson.AsArray(root.ContainsKey("items") ? root["items"] : null);
+                if (items == null) return result;
+                for (int i = 0; i < items.Count && result.Count < max; i++)
+                {
+                    Dictionary<string, object> item = MiniJson.AsObject(items[i]);
+                    if (item == null) continue;
+                    string full = MiniJson.GetString(item, "full_name").Trim();
+                    if (full.Length == 0) continue;
+                    GitHubRepoInfo repo = new GitHubRepoInfo();
+                    repo.FullName = full;
+                    repo.Description = CleanOneLine(MiniJson.GetString(item, "description"), 180);
+                    repo.HtmlUrl = MiniJson.GetString(item, "html_url");
+                    repo.DefaultBranch = MiniJson.GetString(item, "default_branch");
+                    if (repo.DefaultBranch.Length == 0) repo.DefaultBranch = "main";
+                    repo.Language = MiniJson.GetString(item, "language");
+                    repo.Stars = MiniJson.GetInt(item, "stargazers_count", 0);
+                    List<object> topics = MiniJson.AsArray(item.ContainsKey("topics") ? item["topics"] : null);
+                    if (topics != null)
+                    {
+                        StringBuilder ts = new StringBuilder();
+                        for (int k = 0; k < topics.Count && k < 6; k++)
+                        {
+                            string t = topics[k] as string;
+                            if (string.IsNullOrEmpty(t)) continue;
+                            if (ts.Length > 0) ts.Append(", ");
+                            ts.Append(t);
+                        }
+                        repo.Topics = ts.ToString();
+                    }
+                    result.Add(repo);
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        public static string ReadmeUrl(GitHubRepoInfo repo)
+        {
+            if (repo == null || string.IsNullOrEmpty(repo.FullName)) return "";
+            string branch = string.IsNullOrEmpty(repo.DefaultBranch) ? "main" : repo.DefaultBranch;
+            return "https://raw.githubusercontent.com/" + repo.FullName + "/" + branch + "/README.md";
+        }
+
+        /// <summary>raw.githubusercontent 不通时，改走 GitHub API 取 README 原文。</summary>
+        public static string ApiReadmeUrl(GitHubRepoInfo repo)
+        {
+            if (repo == null || string.IsNullOrEmpty(repo.FullName)) return "";
+            return "https://api.github.com/repos/" + repo.FullName + "/readme";
+        }
+
+        /// <summary>去掉徽章、图片、代码块和 HTML，留下可读正文；太长就截断。</summary>
+        public static string ExtractReadmeExcerpt(string markdown, int maxChars)
+        {
+            string s = markdown ?? "";
+            if (maxChars < 80) maxChars = 80;
+            if (s.Length == 0) return "";
+            try
+            {
+                s = Regex.Replace(s, "```[\\s\\S]*?```", " ");
+                s = Regex.Replace(s, "~~~[\\s\\S]*?~~~", " ");
+                s = Regex.Replace(s, "<!--[\\s\\S]*?-->", " ");
+                // 徽章：[![alt](img)](link)
+                s = Regex.Replace(s, @"\[\!\[[^\]]*\]\([^)]*\)\]\([^)]*\)", " ");
+                s = Regex.Replace(s, @"!\[[^\]]*\]\([^)]*\)", " ");
+                // 普通链接只留文字
+                s = Regex.Replace(s, @"\[([^\]]+)\]\([^)]+\)", "$1");
+                s = Regex.Replace(s, @"<[^>]+>", " ");
+                s = Regex.Replace(s, @"^\s{0,3}#{1,6}\s*", "", RegexOptions.Multiline);
+                s = Regex.Replace(s, @"^\s*[-*+>]\s+", "", RegexOptions.Multiline);
+                s = Regex.Replace(s, @"^\s*\|?\s*:?-{2,}.*$", "", RegexOptions.Multiline);
+                s = Regex.Replace(s, @"[ \t]+", " ");
+                s = Regex.Replace(s, @"\n{3,}", "\n\n");
+            }
+            catch { }
+            // 一行行清理空行和纯符号行
+            string[] lines = s.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length < 2) continue;
+                if (OnlySymbols(line)) continue;
+                if (sb.Length > 0) sb.Append('\n');
+                sb.Append(line);
+                if (sb.Length >= maxChars + 80) break;
+            }
+            string text = sb.ToString().Trim();
+            if (text.Length > maxChars)
+            {
+                int cut = Math.Min(maxChars, text.Length);
+                int nl = text.LastIndexOf('\n', cut - 1);
+                if (nl > maxChars / 2) cut = nl;
+                text = text.Substring(0, cut).TrimEnd() + "……";
+            }
+            return text;
+        }
+
+        private static bool OnlySymbols(string s)
+        {
+            for (int i = 0; i < s.Length; i++)
+                if (char.IsLetterOrDigit(s[i]) || s[i] > 0x4E00 && s[i] < 0x9FFF) return false;
+            return true;
+        }
+
+        public static string BuildLearningPrompt(IList<GitHubRepoInfo> repos, IList<string> excerpts)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("你是小小桌宠的自我更新整理器。下面是从 GitHub 上找来的资料，分别关于 AI 记忆、AI 情绪、AI 架构。");
+            sb.Append("请只提炼能用到这只桌宠上的小改进：不要空泛，不要编造接口或功能，不要照抄概念。");
+            sb.Append("桌宠现状：");
+            sb.Append("记忆：本地 data 目录里有核心卡、长期记忆摘要和主题档案，按梯度遗忘，每 10 轮从对话里提炼一次记忆。");
+            sb.Append("情绪：好感度 0~200 分档，每 6 轮从相处里提炼 1~2 条性格成长，回复有自检。");
+            sb.Append("架构：Windows 桌面程序（.NET Framework 4.8），本地 llama.cpp 跑 Qwen3.5-9B 对话、Qwen2.5-VL-3B 看图，不依赖云端。");
+            sb.Append("资料：\n");
+            if (repos != null && excerpts != null)
+            {
+                int n = Math.Min(repos.Count, excerpts.Count);
+                for (int i = 0; i < n; i++)
+                {
+                    GitHubRepoInfo r = repos[i];
+                    if (r == null) continue;
+                    sb.Append("【").Append(string.IsNullOrEmpty(r.Topic) ? "资料" : r.Topic).Append("】")
+                        .Append(r.FullName).Append("（★").Append(r.Stars.ToString(CultureInfo.InvariantCulture)).Append("）");
+                    if (r.Description.Length > 0) sb.Append("：").Append(r.Description);
+                    sb.Append('\n').Append(excerpts[i] ?? "").Append("\n\n");
+                }
+            }
+            sb.Append("只输出下面几类，每类最多两条，每条不超过 36 个字，不要编号：\n");
+            sb.Append("记忆：...\n情绪：...\n架构：...\n");
+            sb.Append("提示：...（一条能直接加进桌宠聊天提示词的通用说话/记忆原则，不超过 50 字；没有写 无）\n");
+            sb.Append("调参：context=8192; temperature=0.9; top_p=0.9; top_k=50; frequency_penalty=0.3\n");
+            sb.Append("只有资料明确支持调整本地模型参数时才写调参，否则写「调参：无」；参数必须在原值附近小幅修改。不要解释。");
+            return sb.ToString();
+        }
+
+        public static string LearningSystemPrompt
+        {
+            get { return "你是一个安静的整理器，只按用户要求输出短句，不聊天，不解释。"; }
+        }
+
+        public static SelfUpdateLearning ParseLearningOutput(string text)
+        {
+            SelfUpdateLearning result = new SelfUpdateLearning();
+            string s = (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
+            string[] lines = s.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0) continue;
+                // 去掉列表符号
+                line = Regex.Replace(line, @"^\s*(?:[-*•]|\d+[.、)])\s*", "");
+                int sep = line.IndexOf(':');
+                int sepZh = line.IndexOf('：');
+                if (sepZh >= 0 && (sep < 0 || sepZh < sep)) sep = sepZh;
+                if (sep <= 0) continue;
+                string key = line.Substring(0, sep).Trim().ToLowerInvariant();
+                string val = line.Substring(sep + 1).Trim();
+                if (val.Length == 0) continue;
+                if (key == "记忆" || key == "memory")
+                {
+                    AddNote(result.MemoryNotes, val, 2, 48);
+                }
+                else if (key == "情绪" || key == "emotion")
+                {
+                    AddNote(result.EmotionNotes, val, 2, 48);
+                }
+                else if (key == "架构" || key == "architecture")
+                {
+                    AddNote(result.ArchitectureNotes, val, 2, 48);
+                }
+                else if (key == "提示" || key == "prompt")
+                {
+                    AddNote(result.PromptNotes, val, 1, 80);
+                }
+                else if (key == "调参" || key == "tuning" || key == "params" || key == "模型参数")
+                {
+                    ParseTuningLine(val, result);
+                }
+            }
+            return result;
+        }
+
+        private static void AddNote(List<string> list, string raw, int maxCount, int maxChars)
+        {
+            string v = CleanNote(raw);
+            if (v.Length == 0) return;
+            if (v.Length > maxChars) v = v.Substring(0, maxChars).Trim();
+            for (int i = 0; i < list.Count; i++)
+                if (string.Equals(list[i], v, StringComparison.OrdinalIgnoreCase)) return;
+            if (list.Count >= maxCount) return;
+            list.Add(v);
+        }
+
+        public static string CleanNote(string raw)
+        {
+            string v = CleanOneLine(raw, 120);
+            if (v.Length == 0) return "";
+            string lower = v.ToLowerInvariant();
+            if (v == "无" || v == "暂无" || v == "没有" || v == "-" || v == "—" || v == "none" || v == "n/a" || v == "null" || lower.StartsWith("无，")) return "";
+            v = v.TrimEnd('。', '.', '；', ';', '，', ',');
+            return v;
+        }
+
+        public static string CleanOneLine(string raw, int maxChars)
+        {
+            string v = (raw ?? "").Replace("\r", " ").Replace("\n", " ").Replace("\t", " ").Replace("|", "／");
+            v = Regex.Replace(v, @"\s+", " ").Trim();
+            if (maxChars > 0 && v.Length > maxChars) v = v.Substring(0, maxChars).Trim();
+            return v;
+        }
+
+        private static void ParseTuningLine(string val, SelfUpdateLearning result)
+        {
+            if (string.IsNullOrEmpty(val)) return;
+            if (CleanNote(val).Length == 0) return;
+            string[] parts = val.Split(new char[] { ';', '；', ',', '，' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string part = parts[i].Trim();
+                int eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = part.Substring(0, eq).Trim().ToLowerInvariant();
+                string vs = part.Substring(eq + 1).Trim();
+                double d;
+                if (!double.TryParse(vs, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) continue;
+                if (key == "context" || key == "context_size" || key == "ctx" || key == "上下文")
+                {
+                    result.ContextSize = ClampContextSize((int)Math.Round(d));
+                    result.TuningSpecified = true;
+                }
+                else if (key == "temperature" || key == "temp" || key == "温度")
+                {
+                    result.Temperature = ClampTemperature(d);
+                    result.TuningSpecified = true;
+                }
+                else if (key == "top_p")
+                {
+                    result.TopP = ClampTopP(d);
+                    result.TuningSpecified = true;
+                }
+                else if (key == "top_k")
+                {
+                    result.TopK = ClampTopK((int)Math.Round(d));
+                    result.TuningSpecified = true;
+                }
+                else if (key == "frequency_penalty" || key == "freq" || key == "频率惩罚")
+                {
+                    result.FrequencyPenalty = ClampFrequencyPenalty(d);
+                    result.TuningSpecified = true;
+                }
+            }
+        }
+
+        public static int ClampContextSize(int v)
+        {
+            if (v < 4096) v = 4096;
+            if (v > 16384) v = 16384;
+            // 取整到 1024，避免出现 8123 这种奇怪的值
+            v = (int)Math.Round(v / 1024.0) * 1024;
+            if (v < 4096) v = 4096;
+            if (v > 16384) v = 16384;
+            return v;
+        }
+
+        public static double ClampTemperature(double v)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return DefaultTemperature;
+            if (v < 0.5) return 0.5;
+            if (v > 1.0) return 1.0;
+            return Math.Round(v, 2);
+        }
+
+        public static double ClampTopP(double v)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return DefaultTopP;
+            if (v < 0.7) return 0.7;
+            if (v > 0.96) return 0.96;
+            return Math.Round(v, 2);
+        }
+
+        public static int ClampTopK(int v)
+        {
+            if (v < 20) return 20;
+            if (v > 80) return 80;
+            return v;
+        }
+
+        public static double ClampFrequencyPenalty(double v)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return DefaultFrequencyPenalty;
+            if (v < 0.1) return 0.1;
+            if (v > 0.6) return 0.6;
+            return Math.Round(v, 2);
+        }
+
+        public static List<string> MergeNotes(IList<string> existing, IList<string> fresh, int max)
+        {
+            List<string> result = new List<string>();
+            if (existing != null)
+            {
+                for (int i = 0; i < existing.Count; i++)
+                {
+                    string v = CleanNote(existing[i]);
+                    if (v.Length == 0) continue;
+                    if (!ContainsText(result, v)) result.Add(v);
+                }
+            }
+            if (fresh != null)
+            {
+                for (int i = 0; i < fresh.Count; i++)
+                {
+                    string v = CleanNote(fresh[i]);
+                    if (v.Length == 0) continue;
+                    if (!ContainsText(result, v)) result.Add(v);
+                }
+            }
+            if (max < 1) max = 1;
+            while (result.Count > max) result.RemoveAt(0);
+            return result;
+        }
+
+        private static bool ContainsText(List<string> list, string text)
+        {
+            for (int i = 0; i < list.Count; i++)
+                if (string.Equals(list[i], text, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        /// <summary>拼出注入聊天系统提示词的一小段；只给方向和原则，不写“我学自 GitHub”之类的话。</summary>
+        public static string BuildPromptInjection(SelfUpdateConfig cfg)
+        {
+            if (cfg == null) return "";
+            List<string> lines = new List<string>();
+            // 直接提炼的「提示」优先；没有就退而用记忆/情绪/架构里最新的几条
+            for (int i = Math.Max(0, cfg.PromptNotes.Count - 2); i < cfg.PromptNotes.Count; i++)
+                AddInjectionLine(lines, cfg.PromptNotes[i]);
+            AddInjectionLine(lines, LastOf(cfg.MemoryNotes));
+            AddInjectionLine(lines, LastOf(cfg.EmotionNotes));
+            AddInjectionLine(lines, LastOf(cfg.ArchitectureNotes));
+            if (lines.Count == 0) return "";
+            StringBuilder sb = new StringBuilder();
+            sb.Append("【最近攒下的小经验（只放在心里参考，不要主动提起，也不要复述这些话）】");
+            int budget = 380;
+            int used = 0;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string line = "- " + lines[i] + "。";
+                if (used + line.Length > budget) break;
+                sb.Append(line);
+                used += line.Length;
+            }
+            return sb.ToString();
+        }
+
+        private static string LastOf(IList<string> list)
+        {
+            if (list == null || list.Count == 0) return "";
+            return list[list.Count - 1];
+        }
+
+        private static void AddInjectionLine(List<string> lines, string note)
+        {
+            string v = CleanNote(note);
+            if (v.Length == 0) return;
+            for (int i = 0; i < lines.Count; i++)
+                if (string.Equals(lines[i], v, StringComparison.OrdinalIgnoreCase)) return;
+            lines.Add(v);
+        }
+
+        public static string BuildMemoryHint(SelfUpdateConfig cfg)
+        {
+            if (cfg == null) return "";
+            return CleanNote(LastOf(cfg.MemoryNotes));
+        }
+
+        public static string BuildEmotionHint(SelfUpdateConfig cfg)
+        {
+            if (cfg == null) return "";
+            return CleanNote(LastOf(cfg.EmotionNotes));
+        }
+
+        public static string FormatTuning(SelfUpdateConfig cfg)
+        {
+            if (cfg == null) return "";
+            return "context=" + cfg.ContextSize
+                + "; temperature=" + cfg.Temperature.ToString("0.0#", CultureInfo.InvariantCulture)
+                + "; top_p=" + cfg.TopP.ToString("0.0#", CultureInfo.InvariantCulture)
+                + "; top_k=" + cfg.TopK
+                + "; frequency_penalty=" + cfg.FrequencyPenalty.ToString("0.0#", CultureInfo.InvariantCulture);
+        }
+
+        public static string FormatReport(SelfUpdateConfig cfg, IList<GitHubRepoInfo> repos, string rawModelText)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("# 小小桌宠 · 自我更新记录");
+            sb.AppendLine();
+            sb.AppendLine("- 时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("- 累计学习：" + (cfg == null ? 0 : cfg.Runs) + " 次");
+            sb.AppendLine("- 本地模型参数：" + FormatTuning(cfg));
+            if (repos != null && repos.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("## 这次看了什么");
+                for (int i = 0; i < repos.Count; i++)
+                {
+                    GitHubRepoInfo r = repos[i];
+                    if (r == null) continue;
+                    sb.AppendLine("- [" + (string.IsNullOrEmpty(r.Topic) ? "资料" : r.Topic) + "] "
+                        + r.FullName + "（★" + r.Stars + "）" + (string.IsNullOrEmpty(r.HtmlUrl) ? "" : " " + r.HtmlUrl));
+                }
+            }
+            if (cfg != null)
+            {
+                sb.AppendLine();
+                sb.AppendLine("## 学到的改进");
+                AppendNotes(sb, "记忆", cfg.MemoryNotes);
+                AppendNotes(sb, "情绪", cfg.EmotionNotes);
+                AppendNotes(sb, "架构", cfg.ArchitectureNotes);
+                AppendNotes(sb, "提示", cfg.PromptNotes);
+            }
+            if (!string.IsNullOrEmpty(rawModelText))
+            {
+                sb.AppendLine();
+                sb.AppendLine("## 模型原始整理");
+                sb.AppendLine(CleanOneLine(rawModelText, 800));
+            }
+            return sb.ToString();
+        }
+
+        private static void AppendNotes(StringBuilder sb, string label, IList<string> notes)
+        {
+            if (notes == null || notes.Count == 0) return;
+            sb.AppendLine("- " + label + "：");
+            for (int i = 0; i < notes.Count; i++)
+                sb.AppendLine("  - " + notes[i]);
+        }
+
+        public static string FormatUiSummary(SelfUpdateConfig cfg)
+        {
+            if (cfg == null) return "还没有开始自我更新。";
+            StringBuilder sb = new StringBuilder();
+            sb.Append("状态：").AppendLine(cfg.Enabled ? "每 30 分钟会去 GitHub 学一次" : "已关闭");
+            sb.Append("上次学习：").AppendLine(cfg.LastRunAt == DateTime.MinValue ? "还没有" : cfg.LastRunAt.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.Append("累计学习：").AppendLine(cfg.Runs.ToString(CultureInfo.InvariantCulture) + " 次");
+            sb.Append("本地模型调参：").AppendLine(FormatTuning(cfg));
+            sb.AppendLine();
+            AppendSummaryNotes(sb, "记忆", cfg.MemoryNotes);
+            AppendSummaryNotes(sb, "情绪", cfg.EmotionNotes);
+            AppendSummaryNotes(sb, "架构", cfg.ArchitectureNotes);
+            AppendSummaryNotes(sb, "提示", cfg.PromptNotes);
+            if (cfg.LastSources.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("最近来源：");
+                for (int i = 0; i < cfg.LastSources.Count && i < 3; i++)
+                    sb.AppendLine("  · " + cfg.LastSources[i]);
+            }
+            return sb.ToString().Trim();
+        }
+
+        private static void AppendSummaryNotes(StringBuilder sb, string label, IList<string> notes)
+        {
+            if (notes == null || notes.Count == 0) return;
+            sb.AppendLine(label + "：");
+            for (int i = 0; i < notes.Count && i < 4; i++)
+                sb.AppendLine("  · " + notes[i]);
+        }
+
+        public static bool NeedsRun(DateTime lastAttempt, DateTime now, int intervalMinutes)
+        {
+            if (intervalMinutes < 1) intervalMinutes = 1;
+            if (lastAttempt == DateTime.MinValue) return true;
+            return (now - lastAttempt).TotalMinutes >= intervalMinutes;
+        }
+    }
+}

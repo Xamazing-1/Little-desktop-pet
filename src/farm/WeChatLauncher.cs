@@ -1,5 +1,25 @@
-// QQ农场一键长草 v2.1 (WeChat Launcher)
+// QQ农场一键长草 v2.14 (WeChat Launcher)
 // 功能：定位微信 -> 建桌面快捷方式 -> 启动微信 -> 点“进入微信” -> 点“发现” -> 点“小程序”
+//
+// v2.2 拜访修正：打开好友面板后先等滑入动画/列表渲染稳定，并把鼠标挪开避免悬停高亮
+//                和按钮提示挡住模板；连续两次抓到同样数量和同样的最上面一行才认；
+//                第一排漏了会降阈值补一次；点完还在面板会重点一次；某家没按钮不结束，
+//                继续看下一位；底部好友条高亮不动了才停。
+//
+// v2.3 收尾：全部动作做完后回到农场主页，右上角出现「进入牧场」就点进去；
+//            整条流程走完弹一句「已完成所有指令」（安静模式交给桌宠的气泡说）。
+//
+// v2.4 退出牧场：进到牧场（就是有“← 宠物”和“看护/旅行”那一屏）以后，左上角返回箭头出现就点一下，
+//            退回来再收尾；箭头没出现就跳过，不算失败。
+// v2.5 游历结算：小程序刚打开时如果弹出“游历结算”，认到标题就点下面那颗“领取”，领完再往下走。
+// v2.7 旅行页返回：不只是牧场，宠物“旅行”那一屏也有「← 宠物」，两张模板都认；开头先试着退回主页再干活。
+//
+// v2.13 牧场好友拜访：「一键偷取」（戴墨镜的手）出现时优先点——先偷取，再点「一键收获」「一键清理」；
+//            没出现就照旧跳过、看下一位。
+//
+// v2.14 运行提速：模板匹配拆成「抓一帧 → 在这一帧里测模板」，好友拜访每进一家只截一次屏、
+//            一次按优先级测完好几个按钮（牧场：一键偷取 → 一键收获 → 一键清理；农场：一键务农 → 一键偷取）；
+//            一家都没扫到只等 1.2 秒再补一次（原来每颗按钮各试 3 次、每次隔 1.6 秒）；窗口已在前台时不再重复置前。
 //
 // 编译：
 //   csc /target:winexe /codepage:65001 /optimize+ /win32icon:app.ico ^
@@ -38,8 +58,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("QQ经典农场 一键务农、偷取、领礼包、访好友")]
 [assembly: AssemblyCompany("")]
 [assembly: AssemblyCopyright("")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.14.0.0")]
+[assembly: AssemblyFileVersion("2.14.0.0")]
 
 internal sealed class Options
 {
@@ -60,6 +80,13 @@ internal sealed class Options
     public string ExplicitPath;
     public string Folder;
     public string LogFile;
+    public string ShotPath;
+    public string Probe;
+    public bool WelfareOnly;
+    public bool RanchEndOnly;
+    public bool MailOnly;
+    public bool MailForce;
+    public bool RanchVisitOnly;
 
     public static Options Parse(string[] args)
     {
@@ -148,6 +175,30 @@ internal sealed class Options
                         ? args[++i]
                         : Path.Combine(Path.GetTempPath(), "wechat_launcher.log");
                     break;
+                case "shot":
+                    if (i + 1 < args.Length) o.ShotPath = args[++i];
+                    break;
+                case "probe":
+                    if (i + 1 < args.Length) o.Probe = args[++i];
+                    break;
+                case "welfare":
+                case "welfare-only":
+                    o.WelfareOnly = true;
+                    break;
+                case "ranch-end":
+                case "end-ranch":
+                    o.RanchEndOnly = true;
+                    break;
+                case "ranch-visit":
+                    o.RanchVisitOnly = true;
+                    break;
+                case "mail":
+                case "mail-only":
+                    o.MailOnly = true;
+                    break;
+                case "mail-force":
+                    o.MailForce = true;
+                    break;
                 case "out":
                 case "folder":
                 case "dir":
@@ -163,6 +214,10 @@ internal static class Program
 {
     private const string ShortcutBaseName = "QQ农场一键长草";
     private const int SW_RESTORE = 9;
+    private const int VK_MENU = 0x12;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
@@ -185,6 +240,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // 系统缩放 150% 时，不做这一步会被 Windows 虚拟化坐标：读到的客户区只有 405x766，
+        // 于是误以为窗口太小去改尺寸，模板也跟着错位。声明 DPI 感知后拿到真实像素。
+        try { SetProcessDPIAware(); } catch { }
+
         Options opt = Options.Parse(args);
         SkipGift = opt.NoGift;
         SkipFriends = opt.NoFriend;
@@ -202,6 +261,74 @@ internal static class Program
 
         try
         {
+            if (!string.IsNullOrEmpty(opt.Probe))
+            {
+                IntPtr probeHwnd = FindFarmWindow();
+                if (probeHwnd == IntPtr.Zero)
+                {
+                    Log("Probe: 没找到游戏窗口");
+                    return 3;
+                }
+
+                BringToFront(probeHwnd);
+                Thread.Sleep(500);
+
+                foreach (string nm in opt.Probe.Split(','))
+                {
+                    double sc;
+                    POINT p;
+                    FindFarmTemplate(probeHwnd, nm.Trim(), out sc, out p);
+                    Log("Probe: " + nm.Trim() + " = " + sc.ToString("0.000") + " @ (" + p.X + "," + p.Y + ")");
+                }
+
+                return 0;
+            }
+
+            // 调试用：把工具自己看到的那一帧存成 PNG
+            if (!string.IsNullOrEmpty(opt.ShotPath))
+            {
+                IntPtr shotHwnd = FindFarmWindow();
+                if (shotHwnd == IntPtr.Zero)
+                {
+                    Log("Shot: 没找到游戏窗口");
+                    return 3;
+                }
+
+                BringToFront(shotHwnd);
+                Thread.Sleep(700);
+                bool saved = SaveClientShot(shotHwnd, opt.ShotPath);
+                Log("Shot: 保存=" + saved + " -> " + opt.ShotPath);
+                return saved ? 0 : 1;
+            }
+
+            // 调试用：只跑收尾那一步“侧栏 → 一键领取”
+            if (opt.WelfareOnly)
+            {
+                FinalWelfareClaim();
+                return 0;
+            }
+
+            // 调试用：只跑最后一步“进入牧场（图2）→ 一键收获/一键清理（图4/图5）”
+            if (opt.RanchEndOnly)
+            {
+                FinalRanchHarvest();
+                return 0;
+            }
+
+            // 调试用：只跑“进牧场 → 牧场里拜访好友（含优先偷取）→ 回主页”
+            if (opt.RanchVisitOnly)
+            {
+                EnterRanch();
+                return 0;
+            }
+
+            // 调试用：只跑“菜单红点 → 邮件 → 一键开启”这一步；-mail 按正常规则看红点，-mail-force 不看红点也继续
+            if (opt.MailOnly || opt.MailForce)
+            {
+                FinalMailClaim(opt.MailForce);
+                return 0;
+            }
+
             // 只负责点“进入微信”
             if (opt.EnterOnly)
             {
@@ -281,6 +408,9 @@ internal static class Program
                         WaitForMainWindow(6000);
                         Thread.Sleep(400);
 
+                        // 宽屏版窗口先关掉，好从头点一个小尺寸的
+                        if (!opt.NoFarm) CloseFarmWindowIfTooWide();
+
                         // 小程序窗口如果是开着的，就停在它上面，不再去点侧栏
                         if (!opt.NoFarm && FindFarmWindow() != IntPtr.Zero)
                         {
@@ -288,7 +418,8 @@ internal static class Program
                             BringToFront(FindFarmWindow());
                             farmAlreadyOpen = true;
                             // 如果它正停在“暂无法打开小程序”，顺手点一下“再次尝试”
-                            if (WatchFarmWindow(6, 1)) ClickFarmQuickActions();
+                            // 窗口刚恢复时可能还是黑屏，多给一点时间等它真正画出来
+                            WaitFarmThenAct(90, 2);
                         }
                         else
                         {
@@ -348,6 +479,9 @@ internal static class Program
                 exitCode = 6;
             if (exitCode == 0 && miniState != null) exitCode = 8;
             if (exitCode == 0 && farmState != null) exitCode = 9;
+
+            // 整条流程走完，给一句明确的收尾（安静模式下由桌宠的气泡说同一句）
+            if (exitCode == 0) Popup(opt, "QQ农场一键长草", "已完成所有指令");
 
             return exitCode;
         }
@@ -654,6 +788,9 @@ internal static class Program
     /// </summary>
     private static string ClickFarmMiniProgram()
     {
+        // 宽屏版窗口缩不回来，先关掉，后面当“没开”处理，重新点开一个标准尺寸的
+        CloseFarmWindowIfTooWide();
+
         // 先记下当前有哪些微信窗口，等下只要“冒出新窗口”就知道是小程序开着
         HashSet<IntPtr> before = SnapshotWeChatWindows();
 
@@ -663,7 +800,7 @@ internal static class Program
         {
             Log("Farm: QQ经典农场 已经开着，直接切到前台");
             BringToFront(existing);
-            if (WatchFarmWindow(8, 1)) ClickFarmQuickActions();
+            WaitFarmThenAct(20, 1);
             return null;
         }
 
@@ -682,7 +819,7 @@ internal static class Program
         {
             Log("Farm: 微信自动恢复了小程序窗口");
             BringToFront(existing);
-            if (WatchFarmWindow(45, 3)) ClickFarmQuickActions();
+            WaitFarmThenAct(90, 3);
             return null;
         }
 
@@ -716,7 +853,7 @@ internal static class Program
             {
                 Log("Farm: 小程序窗口已出现");
                 BringToFront(existing);
-                if (WatchFarmWindow(45, 3)) ClickFarmQuickActions();
+                WaitFarmThenAct(90, 3);
                 return null;
             }
 
@@ -728,7 +865,7 @@ internal static class Program
                 if (WaitFarmWindowOpened(before, 9000))
                 {
                     Log("Farm: 小程序窗口已出现");
-                    if (WatchFarmWindow(45, 3)) ClickFarmQuickActions();
+                    WaitFarmThenAct(90, 3);
                     return null;
                 }
                 Log("Farm: 点完没等到 QQ经典农场 窗口");
@@ -910,6 +1047,20 @@ internal static class Program
     /// 小程序窗口打开后盯一会儿：如果出现“暂无法打开小程序”，就点一下“再次尝试”；
     /// 没出现这个页面就什么都不做。返回 true 表示已经看到农场游戏画面。
     /// </summary>
+    /// <summary>等游戏画面出来；等不到也照样往下走，后面每个动作自己会再找窗口。</summary>
+    private static void WaitFarmThenAct(int seconds, int retries)
+    {
+        WatchFarmWindow(seconds, retries);
+
+        if (FindFarmWindow() == IntPtr.Zero)
+        {
+            Log("Farm: 没等到游戏窗口，后面的动作先退出");
+            return;
+        }
+
+        ClickFarmQuickActions();
+    }
+
     private static bool WatchFarmWindow(int seconds, int maxRetries)
     {
         Log("Farm: 观察 " + seconds + " 秒，出现“暂无法打开小程序”才会点“再次尝试”");
@@ -923,7 +1074,11 @@ internal static class Program
             if (hwnd == IntPtr.Zero)
             {
                 // 窗口重建的瞬间会短暂消失，容忍几次
-                if (++misses > 10) return false;
+                if (++misses > 10)
+                {
+                    Log("Farm: 游戏窗口不见了，停止观察");
+                    return false;
+                }
                 Thread.Sleep(600);
                 continue;
             }
@@ -960,6 +1115,13 @@ internal static class Program
 
             // 纯白页（加载中/错误页）白色占比很高；游戏画面、开着左侧面板都不高
             double white = WhiteRatioOf(hwnd);
+            if (mean < 25)
+            {
+                // 窗口刚出来但还没渲染，整片是黑的；别把它当成游戏画面
+                Log("Farm: 画面还是黑的（亮度 " + mean.ToString("0") + "），继续等");
+                Thread.Sleep(1200);
+                continue;
+            }
             if (mean < 175 || white < 0.72)
             {
                 Log("Farm: 已经是游戏画面（亮度 " + mean.ToString("0") + "，白色占比 " + white.ToString("0.00") + "）");
@@ -969,6 +1131,7 @@ internal static class Program
             Thread.Sleep(1200);
         }
 
+        Log("Farm: 观察时间到，画面仍是白屏（白色占比高）");
         return false;
     }
 
@@ -1155,7 +1318,7 @@ internal static class Program
     /// </summary>
     private static IntPtr FindFarmWindow()
     {
-        if (FarmWindow != IntPtr.Zero && IsWindow(FarmWindow) && IsWindowVisible(FarmWindow))
+        if (FarmWindow != IntPtr.Zero && IsWindow(FarmWindow) && IsWindowVisible(FarmWindow) && IsWeChatProcess(FarmWindow))
         {
             NormalizeFarmWindow(FarmWindow);
             return FarmWindow;
@@ -1165,6 +1328,7 @@ internal static class Program
         EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
         {
             if (!IsWindowVisible(hWnd)) return true;
+            if (!IsWeChatProcess(hWnd)) return true;
             int len = GetWindowTextLength(hWnd);
             if (len <= 0) return true;
 
@@ -1180,26 +1344,93 @@ internal static class Program
 
         if (result != IntPtr.Zero) FarmWindow = result;
         if (result != IntPtr.Zero) NormalizeFarmWindow(result);
+        if (result == IntPtr.Zero) Log("Farm: 没找到游戏窗口，当前微信窗口=" + DescribeWeChatWindows());
         return result;
     }
 
-    private static bool FarmSized;
+    /// <summary>把微信名下的可见窗口列出来，排查“明明开着却找不到”用。</summary>
+    private static string DescribeWeChatWindows()
+    {
+        StringBuilder sb = new StringBuilder();
+        EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+        {
+            if (!IsWindowVisible(hWnd)) return true;
+
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            string pn;
+            try { pn = Process.GetProcessById((int)pid).ProcessName; }
+            catch { return true; }
+            if (pn.ToLowerInvariant() != "wechat" && pn.ToLowerInvariant() != "weixin" && pn.ToLowerInvariant() != "wechatappex") return true;
+
+            int len = GetWindowTextLength(hWnd);
+            StringBuilder t = new StringBuilder(len + 1);
+            GetWindowText(hWnd, t, t.Capacity);
+
+            RECT r;
+            GetWindowRect(hWnd, out r);
+            sb.Append("[0x").Append(hWnd.ToInt64().ToString("X")).Append(' ')
+              .Append(pn).Append(' ').Append((r.Right - r.Left)).Append('x').Append((r.Bottom - r.Top))
+              .Append(" “").Append(t).Append("”] ");
+            return true;
+        }, IntPtr.Zero);
+
+        return sb.Length == 0 ? "（没有）" : sb.ToString();
+    }
+
+    /// <summary>这个窗口是不是微信（含小程序宿主 WeChatAppEx）开的，避免把标题里带“农场”的其他窗口认成游戏窗。</summary>
+    private static bool IsWeChatProcess(IntPtr hWnd)
+    {
+        uint pid;
+        GetWindowThreadProcessId(hWnd, out pid);
+        if (pid == 0) return false;
+
+        try
+        {
+            string n = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+            return n == "wechat" || n == "weixin" || n == "wechatappex";
+        }
+        catch { return false; }
+    }
+
+    /// <summary>有的小程序会切成“PC 宽屏版”，宽到 981 就再也缩不回来，只能关掉重开。</summary>
+    private static void CloseFarmWindowIfTooWide()
+    {
+        IntPtr h = FindFarmWindow();
+        if (h == IntPtr.Zero) return;
+
+        RECT rc;
+        if (!GetClientRect(h, out rc)) return;
+
+        int w = rc.Right - rc.Left;
+        if (w <= 700) return;
+
+        Log("Farm: 游戏窗口是宽屏版（" + w + " 宽），先关掉重开一个标准尺寸的");
+        PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);  // WM_CLOSE
+        Thread.Sleep(2800);
+
+        FarmWindow = IntPtr.Zero;
+        LastNormalize = DateTime.MinValue;
+    }
+
+    private static DateTime LastNormalize = DateTime.MinValue;
 
     /// <summary>
-    /// 小程序会按窗口大小重排界面：窗口太小底下一排按钮会被挤出画面，模板就对不上。
-    /// 统一调到 608x1147（截图基准尺寸），只做一次。
+    /// 小程序会按窗口大小重排界面：窗口一变宽，界面就从单栏变成带左侧栏的 PC 版，
+    /// 608 宽裁的模板全对不上。所以每次发现尺寸跑偏就调回 608x1147。
     /// </summary>
     private static void NormalizeFarmWindow(IntPtr hwnd)
     {
-        if (FarmSized) return;
-        FarmSized = true;
-
         RECT rc;
         if (!GetClientRect(hwnd, out rc)) return;
 
         int cw = rc.Right - rc.Left;
         int ch = rc.Bottom - rc.Top;
-        if (cw >= 585 && cw <= 645 && ch >= 1100) return;
+        if (cw >= 585 && cw <= 645 && ch >= 1080) return;
+
+        // 调一次要等一两秒，短时间内不重复折腾
+        if ((DateTime.Now - LastNormalize).TotalMilliseconds < 2000) return;
+        LastNormalize = DateTime.Now;
 
         RECT wr;
         if (!GetWindowRect(hwnd, out wr)) return;
@@ -1219,7 +1450,27 @@ internal static class Program
         if (y + th > sh) y = Math.Max(0, sh - th - 8);
         if (y < 0) y = 0;
 
-        SetWindowPos(hwnd, IntPtr.Zero, x, y, tw, th, 0x0044);
+        // 最大化状态下直接改尺寸不生效，先还原成普通窗口
+        ShowWindow(hwnd, SW_RESTORE);
+        Thread.Sleep(250);
+
+        SetWindowPos(hwnd, IntPtr.Zero, x, y, tw, th, 0x0444);
+        Thread.Sleep(700);
+
+        RECT after;
+        if (GetClientRect(hwnd, out after))
+        {
+            int aw = after.Right - after.Left;
+            if (aw > 700)
+            {
+                // 还没到位就再试一次，并确认前台窗口是它自己
+                SetWindowPos(hwnd, IntPtr.Zero, x, y, tw, th, 0x0444);
+                Thread.Sleep(500);
+                GetClientRect(hwnd, out after);
+                aw = after.Right - after.Left;
+            }
+            Log("Farm: 调整后客户区 " + aw + "x" + (after.Bottom - after.Top));
+        }
         Log("Farm: 窗口 " + cw + "x" + ch + " 不合适，已调成 608x1147（图标才对得上）");
         Thread.Sleep(1000);
     }
@@ -1351,6 +1602,9 @@ internal static class Program
 
         IntPtr hwnd = FindFarmWindow();
         if (hwnd != IntPtr.Zero) DismissDialogs(hwnd, 2);
+        ClaimTravelSettle();
+        LeaveRanch(2);
+
 
         ClickFarmButton("一键务农");
         Thread.Sleep(1800);
@@ -1359,7 +1613,243 @@ internal static class Program
         OpenGiftPanelAndClaim();
         Thread.Sleep(1200);
         VisitFriends();
+        Thread.Sleep(1000);
+
+        // 领完礼包有时会被带到“宠物/旅行”页，先退回农场主页再找「进入牧场」
+        LeaveRanch(3);
+        EnterRanch();
+
+        // 全部动作做完、回到农场主页（图1）以后：点侧栏按钮（图2）打开福利面板（图3），
+        // 把“有N个礼包可领取”弹窗里的“一键领取”（图4）点掉
+        FinalWelfareClaim();
+
+        // 最后一步：此时又在农场主页（图1），点右上角「进入牧场」（图2）进牧场（图3），
+        // 「一键收获」（图4）或「一键清理」（图5）出现（单个或两个同时）就点，点完退回主页
+        FinalRanchHarvest();
+
+        // 再追加一步：回到主页（图1）后，左侧菜单按钮上有红点才点 → 左侧菜单（图2）
+        // → 信封图标（图3）→ 邮箱（图4）→ 一键开启（图5）；没红点就不点
+        FinalMailClaim(false);
     }
+
+    /// <summary>
+    /// 全部动作做完以后回到农场主页，右上角那块「进入牧场」出现就点一下。
+    /// 这是整条指令的最后一步：没出现就只记日志，不算失败。
+    /// </summary>
+    private static void EnterRanch()
+    {
+        IntPtr hwnd = FindFarmWindow();
+        if (hwnd == IntPtr.Zero) return;
+        if (!BringToFront(hwnd)) return;
+
+        // 刚点完“回家”有一段入场动画，先把鼠标挪开再等画面稳定
+        POINT oldCursor = ParkCursor(hwnd);
+        try
+        {
+            for (int attempt = 1; attempt <= 6; attempt++)
+            {
+                DismissDialogs(hwnd, 1);
+
+                double score;
+                POINT pt;
+                bool found = FindFarmTemplate(hwnd, "进入牧场", out score, out pt, 0.62, 1.0, 0.0, 0.42);
+                Log("Ranch: 进入牧场 匹配分 " + score.ToString("0.00"));
+
+                if (found)
+                {
+                    // 这个按钮固定在右上角；别的地方同分的一律不点
+                    POINT rel = pt;
+                    ScreenToClient(hwnd, ref rel);
+                    RECT size;
+                    GetClientRect(hwnd, out size);
+                    int cw = size.Right - size.Left;
+                    int chh = size.Bottom - size.Top;
+                    if (rel.X < cw * 0.62 || rel.Y > chh * 0.42)
+                    {
+                        Log("Ranch: 那个位置不像“进入牧场”（" + rel.X + "," + rel.Y + "），先不点");
+                        found = false;
+                    }
+                }
+
+                if (found)
+                {
+                    Log("Ranch: 点“进入牧场” (" + pt.X + "," + pt.Y + ")");
+                    ClickScreenPoint(pt.X, pt.Y, hwnd);
+                    Thread.Sleep(2600);
+                    DismissDialogs(hwnd, 2);
+                    Log("Ranch: 已经进牧场，先点“一键收获”“一键清理”");
+                    RanchOneKeyActions(hwnd);
+                    Log("Ranch: 接着在牧场里拜访好友");
+                    VisitFriends(true);
+                    Log("Ranch: 牧场这边做完了，准备退出去");
+                    LeaveRanch(5);
+                    return;
+                }
+
+                if (attempt < 6) Thread.Sleep(1600);
+            }
+
+            Log("Ranch: 没出现“进入牧场”，跳过");
+        }
+        finally
+        {
+            RestoreCursor(oldCursor);
+        }
+    }
+
+    /// <summary>牧场里那两颗圆按钮：一键收获、一键清理，出现才点，没出现就跳过。返回点到了几次。</summary>
+    private static int RanchOneKeyActions(IntPtr hwnd)
+    {
+        int clicked = 0;
+        foreach (string name in new string[] { "一键收获", "一键清理" })
+        {
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                DismissDialogs(hwnd, 1);
+
+                double score;
+                POINT pt;
+                bool found = FindFarmTemplate(hwnd, name, out score, out pt);
+                Log("Ranch: " + name + " 匹配分 " + score.ToString("0.00"));
+
+                if (found)
+                {
+                    Log("Ranch: 点“" + name + "” (" + pt.X + "," + pt.Y + ")");
+                    ClickScreenPoint(pt.X, pt.Y, hwnd);
+                    Thread.Sleep(2200);
+                    DismissDialogs(hwnd, 2);
+                    clicked++;
+                    break;
+                }
+
+                if (attempt < 3) Thread.Sleep(900);
+            }
+        }
+        return clicked;
+    }
+
+    /// <summary>
+    /// 牧场 / 旅行那一屏左上角有个“← 宠物”的返回箭头，出现就点一下退回来。
+    /// 两屏背景不一样，用两张模板：牧场那张带树枝和“宠物”两个字，旅行那张只有箭头。
+    /// 牧场模板点箭头本体（中心往左 35px，随窗口缩放），旅行模板直接点中心。
+    /// maxAttempts 是找几次；没出现就只记日志，不算失败。
+    /// </summary>
+    private static void LeaveRanch(int maxAttempts)
+    {
+        IntPtr hwnd = FindFarmWindow();
+        if (hwnd == IntPtr.Zero) return;
+        if (!BringToFront(hwnd)) return;
+
+        POINT oldCursor = ParkCursor(hwnd);
+        try
+        {
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                DismissDialogs(hwnd, 1);
+
+                double score;
+                POINT pt;
+                bool found = FindFarmTemplate(hwnd, "牧场返回", out score, out pt);
+                string which = "牧场返回";
+                Log("Back: 牧场返回 匹配分 " + score.ToString("0.00"));
+
+                if (!found)
+                {
+                    which = "旅行返回";
+                    found = FindFarmTemplate(hwnd, which, out score, out pt);
+                    Log("Back: 旅行返回 匹配分 " + score.ToString("0.00"));
+                }
+
+                // 新版牧场右上角是「返回农场」，不是左上角的箭头
+                if (!found)
+                {
+                    which = "返回农场";
+                    found = FindFarmTemplate(hwnd, which, out score, out pt);
+                    Log("Back: 返回农场 匹配分 " + score.ToString("0.00"));
+                }
+
+                if (found)
+                {
+                    int dx = 0;
+                    if (which == "牧场返回")
+                    {
+                        int cw = 608;
+                        RECT rc;
+                        if (GetClientRect(hwnd, out rc) && rc.Right - rc.Left > 0) cw = rc.Right - rc.Left;
+                        dx = (int)Math.Round(35.0 * cw / 608.0);
+                    }
+                    Log("Back: 点" + which + " (" + (pt.X - dx) + "," + pt.Y + ")");
+                    ClickScreenPoint(pt.X - dx, pt.Y, hwnd);
+                    Thread.Sleep(2400);
+                    DismissDialogs(hwnd, 2);
+                    Log("Back: 已经退出宠物/牧场页，回到农场主页");
+                    return;
+                }
+
+                if (attempt < maxAttempts) Thread.Sleep(1500);
+            }
+
+            Log("Back: 没看到返回箭头，跳过");
+        }
+        finally
+        {
+            RestoreCursor(oldCursor);
+        }
+    }
+
+
+
+    /// <summary>
+    /// 小程序刚打开时偶尔会弹“游历结算”那张卡：上面写着游历结算，下面一颗绿色“领取”。
+    /// 先认标题（游历结算），认到再找“领取”按钮点掉；没有这张卡就直接往下走。
+    /// </summary>
+    private static void ClaimTravelSettle()
+    {
+        IntPtr hwnd = FindFarmWindow();
+        if (hwnd == IntPtr.Zero) return;
+        if (!BringToFront(hwnd)) return;
+
+        POINT oldCursor = ParkCursor(hwnd);
+        try
+        {
+            for (int attempt = 1; attempt <= 3; attempt++)
+            {
+                double ts;
+                POINT tp;
+                bool hasCard = FindFarmTemplate(hwnd, "游历结算", out ts, out tp);
+                Log("Settle: 游历结算 匹配分 " + ts.ToString("0.00"));
+
+                if (hasCard)
+                {
+                    Thread.Sleep(300);
+                    double bs;
+                    POINT bp;
+                    if (FindFarmTemplate(hwnd, "游历领取", out bs, out bp))
+                    {
+                        Log("Settle: 点“领取” (" + bp.X + "," + bp.Y + ")");
+                        ClickScreenPoint(bp.X, bp.Y, hwnd);
+                        Thread.Sleep(1600);
+                        DismissDialogs(hwnd, 2);
+                        Log("Settle: 游历奖励领了，继续后面的事");
+                    }
+                    else
+                    {
+                        Log("Settle: 有结算卡但没认出“领取”，跳过");
+                    }
+                    return;
+                }
+
+                if (attempt < 3) Thread.Sleep(800);
+            }
+
+            Log("Settle: 没有游历结算卡，跳过");
+        }
+        finally
+        {
+            RestoreCursor(oldCursor);
+        }
+    }
+
 
     private static void ClickFarmButton(string name)
     {
@@ -1390,8 +1880,14 @@ internal static class Program
         Log("Farm: 没出现“" + name + "”，跳过");
     }
 
-    /// <summary>在农场窗口里找指定模板图标，返回最佳位置与分数。</summary>
+    /// <summary>在农场窗口里找指定模板图标，返回最佳位置与分数。可限定只在一小块区域里找。</summary>
     private static bool FindFarmTemplate(IntPtr hwnd, string name, out double best, out POINT pt)
+    {
+        return FindFarmTemplate(hwnd, name, out best, out pt, 0.0, 1.0, 0.0, 1.0);
+    }
+
+    private static bool FindFarmTemplate(IntPtr hwnd, string name, out double best, out POINT pt,
+        double fx0, double fx1, double fy0, double fy1)
     {
         best = 0;
         pt = new POINT();
@@ -1405,139 +1901,226 @@ internal static class Program
 
         try
         {
-            if (!BringToFront(hwnd)) return false;
-            if (GetForegroundWindow() != hwnd) return false;
-            Thread.Sleep(150);
-
             int w, h, stride;
             byte[] buf;
             RECT origin;
-            if (!CaptureClient(hwnd, out w, out h, out stride, out buf, out origin)) return false;
-            if (w < 300 || h < 400) return false;
-
-            const int TN = 17;
-            double[] tv = new double[TN * TN];
-            double mt = 0;
-            for (int j = 0; j < TN; j++)
-            {
-                for (int i = 0; i < TN; i++)
-                {
-                    Color c = tpl.GetPixel(
-                        (int)((i + 0.5) * tpl.Width / TN),
-                        (int)((j + 0.5) * tpl.Height / TN));
-                    double g0 = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
-                    tv[j * TN + i] = g0;
-                    mt += g0;
-                }
-            }
-            mt /= TN * TN;
-
-            double vt = 0;
-            for (int k = 0; k < tv.Length; k++) vt += (tv[k] - mt) * (tv[k] - mt);
-            double st = Math.Sqrt(vt);
-            if (st < 1) return false;
-
-            // 模板是在 608 宽的画面上裁的，按当前窗口宽度等比缩放
-            double scale = w / 608.0;
-            int bw = (int)Math.Round(tpl.Width * scale);
-            int bh = (int)Math.Round(tpl.Height * scale);
-            if (bh < 20) bh = 20;
-            if (bw < 20) bw = 20;
-
-            int step = Math.Max(3, (int)Math.Round(4 * scale));
-            int x0 = (int)(w * 0.05);
-            int x1 = w - bw - 1;
-            int y0 = (int)(h * 0.10);
-            int y1 = h - bh - 1;
-            if (x1 <= x0 || y1 <= y0) return false;
-
-            for (int y = y0; y <= y1; y += step)
-            {
-                for (int x = x0; x <= x1; x += step)
-                {
-                    double gs = 0;
-                    double gv2 = 0;
-                    double cross = 0;
-
-                    for (int j = 0; j < TN; j++)
-                    {
-                        int yy = y + (int)((j + 0.5) * bh / TN);
-                        int rowBase = yy * stride;
-                        for (int i = 0; i < TN; i++)
-                        {
-                            int xx = x + (int)((i + 0.5) * bw / TN);
-                            int idx = rowBase + xx * 4;
-                            double g0 = 0.299 * buf[idx + 2] + 0.587 * buf[idx + 1] + 0.114 * buf[idx];
-                            gs += g0;
-                            gv2 += g0 * g0;
-                            cross += g0 * tv[j * TN + i];
-                        }
-                    }
-
-                    double n = TN * TN;
-                    double mg = gs / n;
-                    double vg = gv2 - n * mg * mg;
-                    if (vg <= 1) continue;
-
-                    double score = (cross - n * mg * mt) / (Math.Sqrt(vg) * st);
-                    if (score > best)
-                    {
-                        best = score;
-                        pt.X = origin.Left + x + bw / 2;
-                        pt.Y = origin.Top + y + bh / 2;
-                    }
-                }
-            }
-
-            if (best < 0.55) return false;
-
-            // 粗定位后再在附近逐像素细找一次，分数更稳
-            int fx = pt.X - origin.Left - bw / 2;
-            int fy = pt.Y - origin.Top - bh / 2;
-            for (int y = Math.Max(y0, fy - step); y <= Math.Min(y1, fy + step); y++)
-            {
-                for (int x = Math.Max(x0, fx - step); x <= Math.Min(x1, fx + step); x++)
-                {
-                    double gs = 0;
-                    double gv2 = 0;
-                    double cross = 0;
-
-                    for (int j = 0; j < TN; j++)
-                    {
-                        int yy = y + (int)((j + 0.5) * bh / TN);
-                        int rowBase = yy * stride;
-                        for (int i = 0; i < TN; i++)
-                        {
-                            int xx = x + (int)((i + 0.5) * bw / TN);
-                            int idx = rowBase + xx * 4;
-                            double g0 = 0.299 * buf[idx + 2] + 0.587 * buf[idx + 1] + 0.114 * buf[idx];
-                            gs += g0;
-                            gv2 += g0 * g0;
-                            cross += g0 * tv[j * TN + i];
-                        }
-                    }
-
-                    double n = TN * TN;
-                    double mg = gs / n;
-                    double vg = gv2 - n * mg * mg;
-                    if (vg <= 1) continue;
-
-                    double score = (cross - n * mg * mt) / (Math.Sqrt(vg) * st);
-                    if (score > best)
-                    {
-                        best = score;
-                        pt.X = origin.Left + x + bw / 2;
-                        pt.Y = origin.Top + y + bh / 2;
-                    }
-                }
-            }
-
-            return best >= 0.68;
+            if (!CaptureFarmFrame(hwnd, out w, out h, out stride, out buf, out origin)) return false;
+            return MatchFarmTemplate(name, tpl, buf, w, h, stride, origin, fx0, fx1, fy0, fy1, out best, out pt);
         }
         finally
         {
             tpl.Dispose();
         }
+    }
+
+    /// <summary>把游戏窗口置前、摆正到 608 宽并抓一帧；抓不到返回 false。</summary>
+    private static bool CaptureFarmFrame(IntPtr hwnd, out int w, out int h, out int stride, out byte[] buf, out RECT origin)
+    {
+        w = 0;
+        h = 0;
+        stride = 0;
+        buf = null;
+        origin = new RECT();
+
+        if (!BringToFront(hwnd)) return false;
+        if (GetForegroundWindow() != hwnd) return false;
+        NormalizeFarmWindow(hwnd);
+        Thread.Sleep(150);
+
+        if (!CaptureClient(hwnd, out w, out h, out stride, out buf, out origin)) return false;
+        if (w < 300 || h < 400)
+        {
+            w = 0;
+            h = 0;
+            stride = 0;
+            buf = null;
+            origin = new RECT();
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>在已经抓好的这一帧里找一张模板（区域按窗口比例给）；返回是否达到阈值，best 是原始最高分。</summary>
+    private static bool MatchFarmTemplate(string name, Bitmap tpl, byte[] buf, int w, int h, int stride, RECT origin,
+        double fx0, double fx1, double fy0, double fy1, out double best, out POINT pt)
+    {
+        best = 0;
+        pt = new POINT();
+
+        const int TN = 17;
+        double[] tv = new double[TN * TN];
+        double mt = 0;
+        for (int j = 0; j < TN; j++)
+        {
+            for (int i = 0; i < TN; i++)
+            {
+                Color c = tpl.GetPixel(
+                    (int)((i + 0.5) * tpl.Width / TN),
+                    (int)((j + 0.5) * tpl.Height / TN));
+                double g0 = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+                tv[j * TN + i] = g0;
+                mt += g0;
+            }
+        }
+        mt /= TN * TN;
+
+        double vt = 0;
+        for (int k = 0; k < tv.Length; k++) vt += (tv[k] - mt) * (tv[k] - mt);
+        double st = Math.Sqrt(vt);
+        if (st < 1) return false;
+
+        // 模板是在 608 宽的画面上裁的，按当前窗口宽度等比缩放
+        double scale = w / 608.0;
+        int bw = (int)Math.Round(tpl.Width * scale);
+        int bh = (int)Math.Round(tpl.Height * scale);
+        if (bh < 20) bh = 20;
+        if (bw < 20) bw = 20;
+
+        int step = Math.Max(3, (int)Math.Round(4 * scale));
+        // 左边距只留 1%：宠物页的返回箭头贴着左上角，留 5% 会被裁掉一半
+        int x0 = (int)(w * 0.01);
+        int x1 = w - bw - 1;
+        int y0 = (int)(h * 0.02);
+        int y1 = h - bh - 1;
+
+        // 调用方可能只关心某一块区域（比如“进入牧场”固定在右上角）
+        if (fx0 > 0 || fx1 < 1 || fy0 > 0 || fy1 < 1)
+        {
+            x0 = Math.Max(x0, (int)(w * fx0));
+            x1 = Math.Min(x1, (int)(w * fx1) - bw);
+            y0 = Math.Max(y0, (int)(h * fy0));
+            y1 = Math.Min(y1, (int)(h * fy1) - bh);
+        }
+        if (x1 <= x0 || y1 <= y0) return false;
+
+        for (int y = y0; y <= y1; y += step)
+        {
+            for (int x = x0; x <= x1; x += step)
+            {
+                double gs = 0;
+                double gv2 = 0;
+                double cross = 0;
+
+                for (int j = 0; j < TN; j++)
+                {
+                    int yy = y + (int)((j + 0.5) * bh / TN);
+                    int rowBase = yy * stride;
+                    for (int i = 0; i < TN; i++)
+                    {
+                        int xx = x + (int)((i + 0.5) * bw / TN);
+                        int idx = rowBase + xx * 4;
+                        double g0 = 0.299 * buf[idx + 2] + 0.587 * buf[idx + 1] + 0.114 * buf[idx];
+                        gs += g0;
+                        gv2 += g0 * g0;
+                        cross += g0 * tv[j * TN + i];
+                    }
+                }
+
+                double n = TN * TN;
+                double mg = gs / n;
+                double vg = gv2 - n * mg * mg;
+                if (vg <= 1) continue;
+
+                double score = (cross - n * mg * mt) / (Math.Sqrt(vg) * st);
+                if (score > best)
+                {
+                    best = score;
+                    pt.X = origin.Left + x + bw / 2;
+                    pt.Y = origin.Top + y + bh / 2;
+                }
+            }
+        }
+
+        if (best < 0.55) return false;
+
+        // 粗定位后再在附近逐像素细找一次，分数更稳
+        int fx = pt.X - origin.Left - bw / 2;
+        int fy = pt.Y - origin.Top - bh / 2;
+        for (int y = Math.Max(y0, fy - step); y <= Math.Min(y1, fy + step); y++)
+        {
+            for (int x = Math.Max(x0, fx - step); x <= Math.Min(x1, fx + step); x++)
+            {
+                double gs = 0;
+                double gv2 = 0;
+                double cross = 0;
+
+                for (int j = 0; j < TN; j++)
+                {
+                    int yy = y + (int)((j + 0.5) * bh / TN);
+                    int rowBase = yy * stride;
+                    for (int i = 0; i < TN; i++)
+                    {
+                        int xx = x + (int)((i + 0.5) * bw / TN);
+                        int idx = rowBase + xx * 4;
+                        double g0 = 0.299 * buf[idx + 2] + 0.587 * buf[idx + 1] + 0.114 * buf[idx];
+                        gs += g0;
+                        gv2 += g0 * g0;
+                        cross += g0 * tv[j * TN + i];
+                    }
+                }
+
+                double n = TN * TN;
+                double mg = gs / n;
+                double vg = gv2 - n * mg * mg;
+                if (vg <= 1) continue;
+
+                double score = (cross - n * mg * mt) / (Math.Sqrt(vg) * st);
+                if (score > best)
+                {
+                    best = score;
+                    pt.X = origin.Left + x + bw / 2;
+                    pt.Y = origin.Top + y + bh / 2;
+                }
+            }
+        }
+
+        // “进入牧场”是白字带描边的小按钮，画面稍有位移分数就掉到 0.6 左右，
+        // 单独给它一个低一点的阈值，其余模板仍然 0.68
+        return best >= (name == "进入牧场" ? 0.55 : 0.68);
+    }
+
+    /// <summary>
+    /// 一次截屏，把 names 里的模板按顺序一起测（顺序就是优先级）：返回第一张过线的名字，没找到返回 null。
+    /// 每个模板的原始分数写进 scores（和 names 一一对应），日志里能看清每张差多少；整轮只置前、抓图一次。
+    /// </summary>
+    private static string FindPriorityFarmTemplate(IntPtr hwnd, string[] names, out double[] scores, out int hitIndex, out POINT hitPoint)
+    {
+        scores = new double[names.Length];
+        hitIndex = -1;
+        hitPoint = new POINT();
+
+        int w, h, stride;
+        byte[] buf;
+        RECT origin;
+        if (!CaptureFarmFrame(hwnd, out w, out h, out stride, out buf, out origin)) return null;
+
+        for (int i = 0; i < names.Length; i++)
+        {
+            Bitmap tpl = LoadFarmTemplate(names[i]);
+            if (tpl == null)
+            {
+                Log("Farm: 缺少模板 素材\\" + names[i] + ".png");
+                continue;
+            }
+            try
+            {
+                double best;
+                POINT pt;
+                bool found = MatchFarmTemplate(names[i], tpl, buf, w, h, stride, origin, 0.0, 1.0, 0.0, 1.0, out best, out pt);
+                scores[i] = best;
+                if (found && hitIndex < 0)
+                {
+                    hitIndex = i;
+                    hitPoint = pt;
+                }
+            }
+            finally
+            {
+                tpl.Dispose();
+            }
+        }
+
+        return hitIndex >= 0 ? names[hitIndex] : null;
     }
 
     // ---------------- 农场页：左侧福利面板 & 领取礼包 ----------------
@@ -1671,6 +2254,368 @@ internal static class Program
 
         Log("Gift: 点标题栏侧栏按钮 (" + x + "," + y + ")");
         ClickScreenPoint(x, y, hwnd);
+    }
+
+    // ---------------- 收尾：侧栏 → 一键领取 ----------------
+
+    /// <summary>
+    /// 全部动作做完、回到农场主页（图1）以后：
+    /// 点标题栏左上角的侧栏按钮（图2），窗口会变宽、左侧滑出“福利”面板（图3），
+    /// 弹窗“有N个礼包可领取”里的“一键领取”（图4）出现就点，点完按“我知道了”关掉领奖弹窗，
+    /// 最后把侧栏收起来，回到图1 那个界面。
+    /// 出现才点：没弹窗（比如今天已经领过）就只记日志，不会乱点。
+    /// </summary>
+    private static void FinalWelfareClaim()
+    {
+        if (SkipGift) return;
+
+        IntPtr hwnd = FindFarmWindow();
+        if (hwnd == IntPtr.Zero) return;
+        if (!BringToFront(hwnd)) return;
+        Thread.Sleep(400);
+        DismissDialogs(hwnd, 2);
+
+        if (IsGiftPanelOpen(hwnd))
+        {
+            Log("Welfare: 福利面板已经开着");
+        }
+        else
+        {
+            Log("Welfare: 点标题栏侧栏按钮（图2）");
+            ClickFarmHeaderToggle(hwnd);
+            Thread.Sleep(1500);
+
+            if (!IsGiftPanelOpen(hwnd))
+            {
+                Log("Welfare: 侧栏没打开，再点一次");
+                ClickFarmHeaderToggle(hwnd);
+                Thread.Sleep(1500);
+            }
+        }
+
+        if (!IsGiftPanelOpen(hwnd))
+        {
+            Log("Welfare: 侧栏打不开，跳过一键领取");
+            return;
+        }
+
+        // 侧栏打开后窗口会变宽到 1229（图3）。这期间千万不要再调用 FindFarmWindow，
+        // 否则 NormalizeFarmWindow 会把窗口往 608 缩、把侧栏挤没。
+        bool claimed = false;
+        for (int attempt = 1; attempt <= 4; attempt++)
+        {
+            if (ClickOneKeyClaim(hwnd))
+            {
+                claimed = true;
+                break;
+            }
+            Thread.Sleep(800);
+        }
+
+        if (!claimed) Log("Welfare: 没看到“一键领取”，跳过（可能今天已经领过了）");
+
+        // 点完“一键领取”会弹「恭喜获得」，按“我知道了”关掉
+        int d = DismissDialogs(hwnd, 3);
+        if (d > 0) Log("Welfare: 关掉 " + d + " 个领奖弹窗");
+
+        // 收起侧栏，回到图1
+        if (IsGiftPanelOpen(hwnd))
+        {
+            Log("Welfare: 收起侧栏");
+            ClickFarmHeaderToggle(hwnd);
+            Thread.Sleep(800);
+
+            if (IsGiftPanelOpen(hwnd))
+            {
+                ClickFarmHeaderToggle(hwnd);
+                Thread.Sleep(800);
+            }
+        }
+
+        Log("Welfare: 收尾完成");
+    }
+
+    /// <summary>在左侧栏里找“一键领取”并点一下，返回有没有点到。</summary>
+    private static bool ClickOneKeyClaim(IntPtr hwnd)
+    {
+        Bitmap tpl = LoadFarmTemplate("一键领取");
+        if (tpl == null)
+        {
+            Log("Welfare: 缺少模板 素材\\一键领取.png");
+            return false;
+        }
+
+        try
+        {
+            if (!BringToFront(hwnd)) return false;
+            if (GetForegroundWindow() != hwnd) return false;
+            Thread.Sleep(150);
+
+            int w, h, stride;
+            byte[] buf;
+            RECT origin;
+            if (!CaptureClient(hwnd, out w, out h, out stride, out buf, out origin)) return false;
+
+            List<Hit> hits = FindGiftButtons(buf, w, h, stride, tpl);
+            if (hits.Count == 0)
+            {
+                Log("Welfare: 这一屏没找到“一键领取”");
+                return false;
+            }
+
+            Hit hit = hits[0];
+            int cx = origin.Left + hit.X;
+            int cy = origin.Top + hit.Y;
+            Log("Welfare: 点“一键领取”（图4） (" + cx + "," + cy + ") 分数 " + hit.Score.ToString("0.00"));
+            ClickScreenPoint(cx, cy, hwnd);
+            Thread.Sleep(1600);
+            return true;
+        }
+        finally
+        {
+            tpl.Dispose();
+        }
+    }
+
+    // ---------------- 最后一步：进入牧场 → 一键收获 / 一键清理 ----------------
+
+    /// <summary>
+    /// 整条流程的最后一步：做完福利侧栏、回到农场主页（图1）以后，
+    /// 点右上角的「进入牧场」（图2）进牧场（图3）；
+    /// 牧场里出现「一键收获」（图4）或「一键清理」（图5）——只有一个就点一个，
+    /// 两个同时出现就两个都点——出现才点，没出现只记日志跳过。
+    /// 点完点「返回农场」退回主页（图1），再让主流程报「已完成所有指令」。
+    /// </summary>
+    private static void FinalRanchHarvest()
+    {
+        IntPtr hwnd = FindFarmWindow();
+        if (hwnd == IntPtr.Zero) return;
+        if (!BringToFront(hwnd)) return;
+
+        POINT oldCursor = ParkCursor(hwnd);
+        try
+        {
+            bool entered = false;
+            for (int attempt = 1; attempt <= 4; attempt++)
+            {
+                DismissDialogs(hwnd, 1);
+
+                double score;
+                POINT pt;
+                bool found = FindFarmTemplate(hwnd, "进入牧场", out score, out pt, 0.62, 1.0, 0.0, 0.42);
+                Log("RanchEnd: 进入牧场（图2） 匹配分 " + score.ToString("0.00"));
+
+                if (found)
+                {
+                    // 这个按钮固定在右上角；别的地方同分的一律不点
+                    POINT rel = pt;
+                    ScreenToClient(hwnd, ref rel);
+                    RECT size;
+                    GetClientRect(hwnd, out size);
+                    int cw = size.Right - size.Left;
+                    int chh = size.Bottom - size.Top;
+                    if (rel.X < cw * 0.62 || rel.Y > chh * 0.42)
+                    {
+                        Log("RanchEnd: 那个位置不像“进入牧场”（" + rel.X + "," + rel.Y + "），先不点");
+                        found = false;
+                    }
+                }
+
+                if (found)
+                {
+                    Log("RanchEnd: 点“进入牧场” (" + pt.X + "," + pt.Y + ")");
+                    ClickScreenPoint(pt.X, pt.Y, hwnd);
+                    Thread.Sleep(2600);
+                    DismissDialogs(hwnd, 2);
+                    entered = true;
+                    break;
+                }
+
+                if (attempt < 4) Thread.Sleep(1200);
+            }
+
+            if (!entered)
+            {
+                Log("RanchEnd: 没出现“进入牧场”，跳过");
+                return;
+            }
+
+            Log("RanchEnd: 进牧场了，看“一键收获”（图4）和“一键清理”（图5）");
+            int clicked = RanchOneKeyActions(hwnd);
+
+            // 刚进牧场那一屏偶尔还在转场/加载，两张都没认到就等一会儿再找一轮
+            if (clicked == 0)
+            {
+                Thread.Sleep(1800);
+                Log("RanchEnd: 再等一会儿找第二轮");
+                clicked = RanchOneKeyActions(hwnd);
+            }
+
+            if (clicked == 0) Log("RanchEnd: 没看到“一键收获”/“一键清理”，跳过");
+
+            // 点完退回农场主页（图1）
+            LeaveRanch(3);
+            Log("RanchEnd: 最后一步完成");
+        }
+        finally
+        {
+            RestoreCursor(oldCursor);
+        }
+    }
+
+    // ---------------- 收尾：菜单红点 → 左侧菜单 → 邮件 → 一键开启 ----------------
+
+    /// <summary>
+    /// 全部动作做完、回到农场主页（图1）以后再来一步：
+    /// 左侧棕色菜单按钮（图1）右上角有红点才点（没红点就不点）→ 左侧菜单展开（图2）
+    /// → 点信封图标（图3）→ 邮箱弹窗（图4）→ 点「一键开启」（图5）领邮件奖励
+    /// → 点空白关掉「恭喜获得」→ 关邮箱 → 收起左侧菜单，回到农场主页（图1）。
+    /// ignoreRedDot 只有调试参数 -mail-force 才为 true（真机验步骤用，不要求红点）。
+    /// </summary>
+    private static void FinalMailClaim(bool ignoreRedDot)
+    {
+        if (SkipGift) return;
+
+        IntPtr hwnd = FindFarmWindow();
+        if (hwnd == IntPtr.Zero) return;
+        if (!BringToFront(hwnd)) return;
+
+        POINT oldCursor = ParkCursor(hwnd);
+        try
+        {
+            DismissDialogs(hwnd, 1);
+
+            // 1) 图1：左侧菜单按钮（棕色圆钮 + 三条横线）。菜单展开时它变橙色，分数只有 0.755
+            double score;
+            POINT pt;
+            bool found = FindFarmTemplate(hwnd, "菜单按钮", out score, out pt, 0.0, 0.30, 0.25, 0.55);
+            Log("Mail: 菜单按钮（图1） 匹配分 " + score.ToString("0.00"));
+            if (!found || score < 0.85)
+            {
+                Log("Mail: 农场主页没看到菜单按钮，跳过");
+                return;
+            }
+
+            // 2) 看红点：按钮右上角那一小块里数红色像素（真机有红点 240 个，没红点 0 个）
+            int w, h, stride;
+            byte[] buf;
+            RECT origin;
+            if (!CaptureClient(hwnd, out w, out h, out stride, out buf, out origin))
+            {
+                Log("Mail: 抓不到画面，跳过");
+                return;
+            }
+            double s = w / 608.0;
+            int bx = pt.X - origin.Left;
+            int by = pt.Y - origin.Top;
+            int red = CountRedPixels(buf, w, h, stride,
+                bx + (int)Math.Round(-2 * s), by + (int)Math.Round(-30 * s),
+                bx + (int)Math.Round(22 * s), by + (int)Math.Round(-4 * s));
+            Log("Mail: 菜单按钮红点像素 " + red);
+            if (!ignoreRedDot && red < 40)
+            {
+                Log("Mail: 菜单按钮没有红点，不点，跳过");
+                return;
+            }
+
+            // 3) 点图1菜单按钮 → 左侧菜单展开（图2）
+            Log("Mail: 点菜单按钮（图1） (" + pt.X + "," + pt.Y + ")");
+            ClickScreenPoint(pt.X, pt.Y, hwnd);
+            Thread.Sleep(1200);
+
+            // 4) 图2 里找信封图标（图3）：只在上半段找，免得撞到下面几颗长得像的圆图标
+            double es;
+            POINT ep;
+            bool efound = FindFarmTemplate(hwnd, "信封图标", out es, out ep, 0.0, 0.30, 0.30, 0.52);
+            Log("Mail: 信封图标（图3） 匹配分 " + es.ToString("0.00"));
+            if (!efound)
+            {
+                Log("Mail: 左侧菜单里没看到信封图标，收起菜单");
+                ClickScreenPoint(pt.X, pt.Y, hwnd);
+                Thread.Sleep(900);
+                return;
+            }
+
+            Log("Mail: 点信封图标（图3） (" + ep.X + "," + ep.Y + ")");
+            ClickScreenPoint(ep.X, ep.Y, hwnd);
+            Thread.Sleep(1800);
+
+            // 5) 图4「邮箱」里找「一键开启」（图5）；认到了才点，才继续往下关
+            double bs;
+            POINT bp;
+            bool bfound = FindFarmTemplate(hwnd, "一键开启", out bs, out bp);
+            Log("Mail: 一键开启（图5） 匹配分 " + bs.ToString("0.00"));
+
+            if (bfound)
+            {
+                Log("Mail: 点一键开启（图5） (" + bp.X + "," + bp.Y + ")");
+                ClickScreenPoint(bp.X, bp.Y, hwnd);
+                Thread.Sleep(1800);
+
+                // 点完弹「恭喜获得」（写着“点击空白处关闭”）：点邮箱列表下方那块空白
+                if (CaptureClient(hwnd, out w, out h, out stride, out buf, out origin))
+                {
+                    Log("Mail: 点空白处关掉「恭喜获得」");
+                    ClickScreenPoint(origin.Left + (int)Math.Round(w * 0.494),
+                        origin.Top + (int)Math.Round(h * 0.679), hwnd);
+                    Thread.Sleep(1000);
+                }
+
+                // 6) 关掉「邮箱」弹窗：点右上角 X（约 95.2% 宽、12.4% 高处）
+                if (CaptureClient(hwnd, out w, out h, out stride, out buf, out origin))
+                {
+                    Log("Mail: 关掉邮箱弹窗");
+                    ClickScreenPoint(origin.Left + (int)Math.Round(w * 0.952),
+                        origin.Top + (int)Math.Round(h * 0.124), hwnd);
+                    Thread.Sleep(1200);
+                }
+            }
+            else
+            {
+                Log("Mail: 没看到一键开启（图5），跳过");
+            }
+
+            // 7) 收起左侧菜单：菜单按钮回到棕色（主页图1）就说明已经收好，否则再点一下
+            double cs;
+            POINT cp;
+            bool cfound = FindFarmTemplate(hwnd, "菜单按钮", out cs, out cp, 0.0, 0.30, 0.25, 0.55);
+            Log("Mail: 菜单按钮（图1） 匹配分 " + cs.ToString("0.00"));
+            if (!(cfound && cs >= 0.85))
+            {
+                Log("Mail: 点菜单按钮收起左侧菜单");
+                ClickScreenPoint(pt.X, pt.Y, hwnd);
+                Thread.Sleep(1000);
+            }
+
+            Log("Mail: 最后一步完成");
+        }
+        finally
+        {
+            RestoreCursor(oldCursor);
+        }
+    }
+
+    /// <summary>数一块矩形里“红点红”的像素：R 高、G/B 低、R 明显大于 G。</summary>
+    private static int CountRedPixels(byte[] buf, int w, int h, int stride, int x0, int y0, int x1, int y1)
+    {
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > w - 1) x1 = w - 1;
+        if (y1 > h - 1) y1 = h - 1;
+        int n = 0;
+        for (int y = y0; y <= y1; y++)
+        {
+            int rb = y * stride;
+            for (int x = x0; x <= x1; x++)
+            {
+                int idx = rb + x * 4;
+                int b = buf[idx];
+                int g = buf[idx + 1];
+                int r = buf[idx + 2];
+                if (r >= 170 && g <= 110 && b <= 110 && (r - g) >= 80) n++;
+            }
+        }
+        return n;
     }
 
     /// <summary>在左侧面板里找所有“领取”按钮并逐个点掉，返回本轮点了几次。</summary>
@@ -2004,6 +2949,34 @@ internal static class Program
     }
 
     /// <summary>抓窗口客户区（不含边框），左侧坐标都按客户区算。</summary>
+    /// <summary>把 CaptureClient 抓到的这一帧存成 PNG，排查“人眼看到 A、程序看到 B”用。</summary>
+    private static bool SaveClientShot(IntPtr hwnd, string path)
+    {
+        int w, h, stride;
+        byte[] buf;
+        RECT origin;
+        if (!CaptureClient(hwnd, out w, out h, out stride, out buf, out origin)) return false;
+
+        using (Bitmap bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            System.Drawing.Imaging.BitmapData bd = bmp.LockBits(
+                new Rectangle(0, 0, w, h),
+                System.Drawing.Imaging.ImageLockMode.WriteOnly,
+                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
+            {
+                Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
+            }
+            finally
+            {
+                bmp.UnlockBits(bd);
+            }
+            bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        return true;
+    }
+
     private static bool CaptureClient(IntPtr hwnd, out int w, out int h, out int stride, out byte[] buf, out RECT origin)
     {
         w = 0;
@@ -2173,8 +3146,17 @@ internal static class Program
 
     // ---------------- 好友：挨个拜访、帮忙、偷取 ----------------
 
-    /// <summary>点“好友”图标，挑最上面那个好友点“拜访”，然后靠底部好友条一路往下走。</summary>
+    /// <summary>
+    /// 点“好友”图标，等面板停稳后挑最上面那个好友点“拜访”，然后靠底部好友条一路往下走。
+    /// v2.2：先等面板滑入/列表渲染稳定，鼠标挪开避免悬停和提示挡住按钮；
+    /// 第一排被挡会降阈值补一次；点完还在面板会重点一次；某家没按钮不结束，继续看下一位。
+    /// </summary>
     private static void VisitFriends()
+    {
+        VisitFriends(false);
+    }
+
+    private static void VisitFriends(bool ranchMode)
     {
         if (SkipFriends) return;
 
@@ -2189,9 +3171,12 @@ internal static class Program
         RECT origin;
         if (!CaptureClient(hwnd, out w, out hgt, out stride, out buf, out origin)) return;
 
-        // “好友”图标在右下角，别的地方同分的一律不算
-        List<Hit> icons = PickFriendIcon(FindAllMatches(hwnd, "好友图标", 0.75), w, hgt);
-        if (icons.Count == 0)
+        // “好友”图标在右下角，别的地方同分的一律不算。
+        // 牧场里那颗常年带红点、样式还会变，模板只有 0.57，干脆按固定位置点（右下角 88% / 94.4%）
+        List<Hit> icons = ranchMode
+            ? new List<Hit>()
+            : PickFriendIcon(FindAllMatches(hwnd, "好友图标", 0.75), w, hgt);
+        if (!ranchMode && icons.Count == 0)
         {
             // 可能上回拜访完停在别人家：先点“回家”再找一次
             if (ClickFarmButtonBool("回家"))
@@ -2203,97 +3188,315 @@ internal static class Program
             }
         }
 
-        if (icons.Count == 0)
+        if (!ranchMode && icons.Count == 0)
         {
             Log("Friend: 没找到“好友”图标，跳过拜访");
             return;
         }
 
-        Hit icon = icons[0];
-        foreach (Hit h in icons)
-            if (h.Score > icon.Score) icon = h;
+        Hit icon = null;
+        int friendX, friendY;
 
-        Log("Friend: 点“好友”图标 (" + icon.X + "," + icon.Y + ") 分数 " + icon.Score.ToString("0.00"));
-        ClickScreenPoint(origin.Left + icon.X, origin.Top + icon.Y, hwnd);
-        Thread.Sleep(1600);
-        DismissDialogs(hwnd, 2);
-
-        // 面板里最上面那个“拜访”（必须在右侧、中心是亮绿色）
-        List<Hit> rawVisits = FindAllMatches(hwnd, "拜访按钮", 0.62);
-        List<Hit> visits = new List<Hit>();
-
-        if (rawVisits.Count > 0 && CaptureClient(hwnd, out w, out hgt, out stride, out buf, out origin))
+        if (ranchMode)
         {
-            foreach (Hit hit in rawVisits)
-            {
-                if (hit.X < w * 0.55) continue;
+            friendX = (int)(w * 0.88);
+            friendY = (int)(hgt * 0.944);
+            Log("Friend: 牧场里按位置点“好友” (" + friendX + "," + friendY + ")");
+        }
+        else
+        {
+            icon = icons[0];
+            foreach (Hit h in icons)
+                if (h.Score > icon.Score) icon = h;
 
-                int pi = (hit.Y * stride) + hit.X * 4;
-                if (pi < 0 || pi + 3 >= buf.Length) continue;
-
-                int pb = buf[pi];
-                int pg = buf[pi + 1];
-                int pr = buf[pi + 2];
-
-                if (pg > 140 && pb < 90 && (pg - pr) > 10) visits.Add(hit);
-            }
+            friendX = icon.X;
+            friendY = icon.Y;
+            Log("Friend: 点“好友”图标 (" + icon.X + "," + icon.Y + ") 分数 " + icon.Score.ToString("0.00"));
         }
 
-        if (visits.Count == 0)
+        // 鼠标先挪到左上角：悬停高亮和按钮提示都会让模板分掉下来
+        POINT oldCursor = ParkCursor(hwnd);
+
+        try
         {
-            Log("Friend: 面板里没找到“拜访”");
-            if (ClickFarmButtonBool("回家"))
+            ClickScreenPoint(origin.Left + friendX, origin.Top + friendY, hwnd);
+            Thread.Sleep(1200);
+            DismissDialogs(hwnd, 2);
+
+            // 等面板完全展开：连续两次抓到同样数量、同样最上面一行，才算停稳
+            List<Hit> visits = WaitVisitButtons(hwnd, 6500);
+            if (visits.Count == 0)
             {
-                Thread.Sleep(2000);
+                Log("Friend: 面板里没找到“拜访”");
+                if (ClickFarmButtonBool("回家"))
+                {
+                    Thread.Sleep(2000);
+                    DismissDialogs(hwnd, 2);
+                }
+                return;
+            }
+
+            LogVisits(visits);
+
+            Hit first = visits[0];
+            foreach (Hit h in visits)
+                if (h.Y < first.Y) first = h;
+
+            if (!CaptureClient(hwnd, out w, out hgt, out stride, out buf, out origin)) return;
+
+            Log("Friend: 拜访最上面那位 (" + first.X + "," + first.Y + ") 分数 " + first.Score.ToString("0.00"));
+            ClickScreenPoint(origin.Left + first.X, origin.Top + first.Y, hwnd);
+            Thread.Sleep(2300);
+            DismissDialogs(hwnd, 2);
+
+            // 点完还停在好友面板，说明这一下没点中（按钮刚移位/被挡），重点一次
+            if (IsFriendPanelOpen(hwnd))
+            {
+                Log("Friend: 点完还在好友面板，重点一次");
+                ClickScreenPoint(origin.Left + first.X, origin.Top + first.Y, hwnd);
+                Thread.Sleep(2300);
                 DismissDialogs(hwnd, 2);
             }
-            return;
-        }
 
-        Hit first = visits[0];
-        foreach (Hit h in visits)
-            if (h.Y < first.Y) first = h;
-
-        if (!CaptureClient(hwnd, out w, out hgt, out stride, out buf, out origin)) return;
-
-        Log("Friend: 拜访最上面那位 (" + first.X + "," + first.Y + ") 分数 " + first.Score.ToString("0.00"));
-        ClickScreenPoint(origin.Left + first.X, origin.Top + first.Y, hwnd);
-        Thread.Sleep(2600);
-        DismissDialogs(hwnd, 2);
-
-        for (int round = 0; round < 6; round++)
-        {
-            bool didFarm = ClickFarmButtonBool("一键务农");
-            if (didFarm) Thread.Sleep(1600);
-
-            bool didSteal = ClickFarmButtonBool("一键偷取");
-            if (didSteal) Thread.Sleep(1600);
-
-            DismissDialogs(hwnd, 2);
-
-            if (!didFarm && !didSteal)
+            for (int round = 0; round < 6; round++)
             {
-                Log("Friend: 这家没有“一键务农/一键偷取”，停止拜访");
+                // 农场好友家「一键务农 → 一键偷取」；牧场好友家优先「一键偷取」，再「一键收获」「一键清理」
+                string[] buttons = ranchMode
+                    ? new string[] { "一键偷取", "一键收获", "一键清理" }
+                    : new string[] { "一键务农", "一键偷取" };
+
+                int clicked = ClickFriendButtons(hwnd, buttons);
+                if (clicked == 0)
+                {
+                    // 这家可能已经做过或还没加载完，但别就此收工——先看下一位
+                    Log(ranchMode
+                        ? "Friend: 这家没有“一键偷取/一键收获/一键清理”，看下一位"
+                        : "Friend: 这家没有“一键务农/一键偷取”，看下一位");
+                }
+
+                if (!ClickNextFriendCard(hwnd))
+                {
+                    Log("Friend: 底部好友条没有下一位了，停止拜访");
+                    break;
+                }
+
+                Thread.Sleep(2200);
+                DismissDialogs(hwnd, 2);
+            }
+
+            // 跑完回自己农场
+            Log("Friend: 拜访结束，点“回家”");
+            if (ClickFarmButtonBool("回家"))
+            {
+                Thread.Sleep(2200);
+                DismissDialogs(hwnd, 2);
+            }
+        }
+        finally
+        {
+            RestoreCursor(oldCursor);
+        }
+    }
+
+    /// <summary>
+    /// 好友家这一屏的按钮，按 buttons 的先后顺序当优先级（牧场好友家是一键偷取 → 一键收获 → 一键清理）。
+    /// 一次截屏把还没点过的模板一起测，命中分数最高的先点；每颗按钮每家最多点一次。
+    /// 第一遍一个都没扫到时，隔 1.2 秒再扫一遍（刚进好友家偶尔还在淡入），还是没有就跳过这一家。
+    /// 返回这一家一共点了几个。
+    /// </summary>
+    private static int ClickFriendButtons(IntPtr hwnd, string[] buttons)
+    {
+        bool[] done = new bool[buttons.Length];
+        int clicked = 0;
+
+        for (int pass = 0; pass < buttons.Length + 2; pass++)
+        {
+            List<string> remain = new List<string>();
+            List<int> remainIdx = new List<int>();
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                if (done[i]) continue;
+                remain.Add(buttons[i]);
+                remainIdx.Add(i);
+            }
+            if (remain.Count == 0) break;
+
+            double[] scores;
+            int hit;
+            POINT pt;
+            string hitName = FindPriorityFarmTemplate(hwnd, remain.ToArray(), out scores, out hit, out pt);
+
+            StringBuilder sb = new StringBuilder();
+            sb.Append("Friend: 扫一扫 ");
+            for (int i = 0; i < remain.Count; i++)
+            {
+                if (i > 0) sb.Append(" / ");
+                sb.Append("“").Append(remain[i]).Append("” ").Append(scores[i].ToString("0.00"));
+            }
+            sb.Append(hitName == null ? " → 都没出现" : " → 命中“" + hitName + "”");
+            Log(sb.ToString());
+
+            if (hitName == null)
+            {
+                if (pass == 0)
+                {
+                    Thread.Sleep(1200);
+                    continue;
+                }
                 break;
             }
 
-            if (!ClickNextFriendCard(hwnd))
+            int bi = remainIdx[hit];
+            done[bi] = true;
+            Log("Friend: 点“" + hitName + "” (" + pt.X + "," + pt.Y + ") 分数 " + scores[hit].ToString("0.00"));
+            ClickScreenPoint(pt.X, pt.Y, hwnd);
+            clicked++;
+            Thread.Sleep(1400);
+            DismissDialogs(hwnd, 2);
+        }
+
+        return clicked;
+    }
+
+    /// <summary>等好友面板稳定：连续两次数量一致、最上面一行位置差不超过 4 像素。</summary>
+    private static List<Hit> WaitVisitButtons(IntPtr hwnd, int timeoutMs)
+    {
+        DateTime deadline = DateTime.Now.AddMilliseconds(timeoutMs);
+        List<Hit> last = new List<Hit>();
+        int lastTop = -1;
+        int same = 0;
+
+        while (true)
+        {
+            List<Hit> visits = FindVisitButtons(hwnd, 0.62);
+            int top = TopYOf(visits);
+
+            if (visits.Count >= 2 && last.Count == visits.Count && Math.Abs(top - lastTop) <= 4)
             {
-                Log("Friend: 底部好友条没有下一位了，停止拜访");
-                break;
+                same++;
+                if (same >= 1) return visits;
+            }
+            else
+            {
+                same = 0;
             }
 
-            Thread.Sleep(3200);
-            DismissDialogs(hwnd, 2);
+            last = visits;
+            lastTop = top;
+
+            if (DateTime.Now >= deadline) return visits;
+            Thread.Sleep(320);
+        }
+    }
+
+    /// <summary>右半边、中心是亮绿色的“拜访”按钮。第一排漏了会降阈值在它上方补一次。</summary>
+    private static List<Hit> FindVisitButtons(IntPtr hwnd, double threshold)
+    {
+        int w, h, stride;
+        byte[] buf;
+        RECT origin;
+        if (!CaptureClient(hwnd, out w, out h, out stride, out buf, out origin)) return new List<Hit>();
+
+        List<Hit> visits = FilterVisitHits(FindAllMatches(hwnd, "拜访按钮", threshold), w, h, stride, buf);
+
+        if (visits.Count > 0)
+        {
+            int top = TopYOf(visits);
+            // 第一排“拜访”大约在 0.36h；现在最上面一个明显更低，说明第一排可能被挡了
+            // 用 0.33h 而不是 0.44h：第二排刚好落在 0.44h 上方时也要补扫
+            if (top > (int)(h * 0.33))
+            {
+                List<Hit> low = FilterVisitHits(FindAllMatches(hwnd, "拜访按钮", 0.48), w, h, stride, buf);
+                foreach (Hit hit in low)
+                {
+                    if (hit.Y >= top) continue;
+                    if (ContainsNear(visits, hit)) continue;
+                    visits.Add(hit);
+                    Log("Friend: 低分补到“拜访” (" + hit.X + "," + hit.Y + ") 分数 " + hit.Score.ToString("0.00"));
+                }
+                visits.Sort(delegate(Hit p, Hit q) { return p.Y.CompareTo(q.Y); });
+            }
         }
 
-        // 跑完回自己农场
-        Log("Friend: 拜访结束，点“回家”");
-        if (ClickFarmButtonBool("回家"))
+        return visits;
+    }
+
+    /// <summary>只留右侧、中心是亮绿色的命中。</summary>
+    private static List<Hit> FilterVisitHits(List<Hit> raw, int w, int h, int stride, byte[] buf)
+    {
+        List<Hit> visits = new List<Hit>();
+        foreach (Hit hit in raw)
         {
-            Thread.Sleep(2200);
-            DismissDialogs(hwnd, 2);
+            if (hit.X < w * 0.55) continue;
+            if (hit.Y < (int)(h * 0.24)) continue;   // 面板标题/页签区域，不可能是拜访按钮
+
+            int pi = (hit.Y * stride) + hit.X * 4;
+            if (pi < 0 || pi + 3 >= buf.Length) continue;
+
+            int pb = buf[pi];
+            int pg = buf[pi + 1];
+            int pr = buf[pi + 2];
+
+            if (pg > 140 && pb < 90 && (pg - pr) > 10) visits.Add(hit);
         }
+        return visits;
+    }
+
+    private static int TopYOf(List<Hit> hits)
+    {
+        int top = int.MaxValue;
+        foreach (Hit h in hits)
+            if (h.Y < top) top = h.Y;
+        return top == int.MaxValue ? -1 : top;
+    }
+
+    private static bool ContainsNear(List<Hit> hits, Hit hit)
+    {
+        foreach (Hit h in hits)
+            if (Math.Abs(h.X - hit.X) < 20 && Math.Abs(h.Y - hit.Y) < 12) return true;
+        return false;
+    }
+
+    private static void LogVisits(List<Hit> visits)
+    {
+        StringBuilder sb = new StringBuilder();
+        sb.Append("Friend: 面板里找到 ").Append(visits.Count).Append(" 个“拜访”：");
+        for (int i = 0; i < visits.Count && i < 8; i++)
+        {
+            if (i > 0) sb.Append("；");
+            sb.Append("(").Append(visits[i].X).Append(",").Append(visits[i].Y).Append(") ")
+              .Append(visits[i].Score.ToString("0.00"));
+        }
+        Log(sb.ToString());
+    }
+
+    /// <summary>好友面板还开着的话，右侧会有一排亮“拜访”。</summary>
+    private static bool IsFriendPanelOpen(IntPtr hwnd)
+    {
+        return FindVisitButtons(hwnd, 0.62).Count >= 2;
+    }
+
+    /// <summary>把鼠标挪到客户区左上角（没有按钮的地方），返回原来的位置。</summary>
+    private static POINT ParkCursor(IntPtr hwnd)
+    {
+        POINT old;
+        GetCursorPos(out old);
+        try
+        {
+            POINT p;
+            p.X = 8;
+            p.Y = 8;
+            if (ClientToScreen(hwnd, ref p)) SetCursorPos(p.X, p.Y);
+            Thread.Sleep(220);
+        }
+        catch { }
+        return old;
+    }
+
+    private static void RestoreCursor(POINT p)
+    {
+        try { SetCursorPos(p.X, p.Y); }
+        catch { }
     }
 
     /// <summary>只留下右下角那几个“好友”图标候选。</summary>
@@ -2307,7 +3510,10 @@ internal static class Program
         return good;
     }
 
-    /// <summary>点底部好友条里“当前高亮那位的下一张卡”。找不到绿色高亮就不点。</summary>
+    /// <summary>
+    /// 点底部好友条里“当前高亮那位的下一张卡”。找不到绿色高亮就不点。
+    /// v2.2：点完看高亮有没有往右挪；没挪说明到头了，返回 false，别在原地反复点。
+    /// </summary>
     private static bool ClickNextFriendCard(IntPtr hwnd)
     {
         int w, h, stride;
@@ -2319,11 +3525,54 @@ internal static class Program
         int y1 = h - 2;
         if (y1 - y0 < 40) return false;
 
-        int minRun = (y1 - y0) / 3;
-        int leftX = -1;
-        int rightX = -1;
+        int leftX, rightX;
+        if (!FindFriendHighlight(buf, h, stride, y0, y1, out leftX, out rightX)) return false;
 
-        for (int x = 0; x < w; x++)
+        int cardW = rightX - leftX;
+        if (cardW < w / 12 || cardW > w / 2) return false;
+
+        int cx = rightX + cardW / 2 + 10;
+        if (cx > w - 20) return false;
+
+        int cy = (y0 + y1) / 2;
+
+        Log("Friend: 底部好友条高亮 x" + leftX + "-" + rightX + "，点下一位 (" + cx + "," + cy + ")");
+        ClickScreenPoint(origin.Left + cx, origin.Top + cy, hwnd);
+
+        // 点完高亮应该往右挪；没挪就是到头了/这张卡不能切
+        Thread.Sleep(1500);
+        if (!CaptureClient(hwnd, out w, out h, out stride, out buf, out origin)) return true;
+        y0 = (int)(h * 0.82);
+        y1 = h - 2;
+
+        int nLeft, nRight;
+        if (!FindFriendHighlight(buf, h, stride, y0, y1, out nLeft, out nRight)) return true;
+
+        if (nLeft <= leftX + 8 && nLeft >= leftX - 8)
+        {
+            Thread.Sleep(900);
+            if (!CaptureClient(hwnd, out w, out h, out stride, out buf, out origin)) return true;
+            y0 = (int)(h * 0.82);
+            y1 = h - 2;
+            if (!FindFriendHighlight(buf, h, stride, y0, y1, out nLeft, out nRight)) return true;
+            if (nLeft <= leftX + 8 && nLeft >= leftX - 8)
+            {
+                Log("Friend: 好友条高亮没有动，可能到头了");
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>找底部好友条高亮卡片的左右边缘（亮绿描边）。</summary>
+    private static bool FindFriendHighlight(byte[] buf, int h, int stride, int y0, int y1, out int leftX, out int rightX)
+    {
+        leftX = -1;
+        rightX = -1;
+
+        int minRun = (y1 - y0) / 3;
+        for (int x = 0; x < (stride / 4); x++)
         {
             int run = 0;
             for (int y = y0; y <= y1; y++)
@@ -2342,19 +3591,7 @@ internal static class Program
             }
         }
 
-        if (leftX < 0 || rightX <= leftX) return false;
-
-        int cardW = rightX - leftX;
-        if (cardW < w / 12 || cardW > w / 2) return false;
-
-        int cx = rightX + cardW / 2 + 10;
-        if (cx > w - 20) return false;
-
-        int cy = (y0 + y1) / 2;
-
-        Log("Friend: 底部好友条高亮 x" + leftX + "-" + rightX + "，点下一位 (" + cx + "," + cy + ")");
-        ClickScreenPoint(origin.Left + cx, origin.Top + cy, hwnd);
-        return true;
+        return leftX >= 0 && rightX > leftX;
     }
 
     /// <summary>找一个模板就点；给了几次机会（农场刚切过去会淡入，第一次常认不出来）。</summary>
@@ -2585,15 +3822,25 @@ internal static class Program
         return result;
     }
 
+    // 模板读一次就缓存（一张几十 KB），后面每次要用直接 Clone 一份，省掉反复读盘解码
+    private static readonly Dictionary<string, Bitmap> FarmTemplateCache = new Dictionary<string, Bitmap>();
+
     private static Bitmap LoadFarmTemplate(string name)
     {
         try
         {
+            Bitmap cached;
+            if (FarmTemplateCache.TryGetValue(name, out cached)) return new Bitmap(cached);
+
             string dir = Path.GetDirectoryName(Application.ExecutablePath);
             string path = Path.Combine(Path.Combine(dir, "素材"), name + ".png");
             if (!File.Exists(path)) return null;
             using (Bitmap raw = new Bitmap(path))
-                return new Bitmap(raw);
+            {
+                Bitmap copy = new Bitmap(raw);
+                FarmTemplateCache[name] = new Bitmap(copy);
+                return copy;
+            }
         }
         catch
         {
@@ -2641,6 +3888,9 @@ internal static class Program
     /// <summary>把窗口可靠地切到前台（绕过 Windows 的前台锁）。</summary>
     private static bool BringToFront(IntPtr hwnd)
     {
+        // 已经在前台而且没最小化：不用再折腾窗口，省得闪屏、刷日志
+        if (GetForegroundWindow() == hwnd && !IsIconic(hwnd)) return true;
+
         ShowWindow(hwnd, SW_RESTORE);
         bool direct = SetForegroundWindow(hwnd);
         Log("BringToFront: SetForegroundWindow=" + direct + "，当前前台=0x" + GetForegroundWindow().ToInt64().ToString("X"));
@@ -2667,6 +3917,29 @@ internal static class Program
         }
 
         bool ok = GetForegroundWindow() == hwnd;
+
+        if (!ok)
+        {
+            // 前台锁连 AttachThreadInput 都过不去时：轻敲一次 ALT 解锁，再抢一次，最后用 TOPMOST 兜底
+            keybd_event((byte)VK_MENU, 0, 0, UIntPtr.Zero);
+            keybd_event((byte)VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            Thread.Sleep(80);
+            SetForegroundWindow(hwnd);
+            Thread.Sleep(120);
+            ok = GetForegroundWindow() == hwnd;
+            Log("BringToFront: ALT 后=" + ok);
+
+            if (!ok)
+            {
+                SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                SetForegroundWindow(hwnd);
+                SetWindowPos(hwnd, new IntPtr(-2), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                Thread.Sleep(150);
+                ok = GetForegroundWindow() == hwnd;
+                Log("BringToFront: TOPMOST 后=" + ok);
+            }
+        }
+
         Log("BringToFront: 结果=" + ok + "，当前前台=0x" + GetForegroundWindow().ToInt64().ToString("X"));
         return ok;
     }
@@ -2963,9 +4236,9 @@ internal static class Program
     private static void ShowUsage()
     {
         string text =
-            "QQ农场一键长草 v2.1\r\n\r\n" +
+            "QQ农场一键长草 v2.6\r\n\r\n" +
             "用法：\r\n" +
-            "  QQ农场一键长草.exe                 建快捷方式 -> 打开微信 -> 进入 -> 发现 -> 小程序 -> QQ经典农场 -> 一键务农/偷取 -> 领礼包\r\n" +
+            "  QQ农场一键长草.exe                 建快捷方式 -> 打开微信 -> 进入 -> 发现 -> 小程序 -> QQ经典农场 -> 游历结算领取（有就领） -> 一键务农/偷取 -> 领礼包 -> 拜访好友 -> 回家 -> 进入牧场 -> 一键收获/一键清理（有才点） -> 好友挨个拜访（好友牧场里也点收获/清理） -> 返回农场 -> 提示“已完成所有指令”\r\n" +
             "  QQ农场一键长草.exe -v              完成后弹出提示\r\n" +
             "  QQ农场一键长草.exe -s              只建快捷方式，不打开微信\r\n" +
             "  QQ农场一键长草.exe -enter          只点当前窗口的“进入微信”\r\n" +
@@ -3009,6 +4282,9 @@ internal static class Program
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -3030,6 +4306,12 @@ internal static class Program
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
@@ -3048,6 +4330,9 @@ internal static class Program
     private static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
 
     [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hWnd, ref POINT point);
+
+    [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -3064,4 +4349,7 @@ internal static class Program
 
     [DllImport("user32.dll")]
     private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 }

@@ -474,6 +474,31 @@ namespace XiaoxiaoZhuochong
             talk.DropDownItems.Add(Mi("重新进行初次设定…", delegate { ResetProfile(); }));
             m.Items.Add(talk);
 
+            // 自我更新：每 30 分钟去 GitHub 找 AI 记忆 / 情绪 / 架构的资料，提炼后小幅调整提示词与本地模型参数
+            WF.ToolStripMenuItem selfUpdateMenu = new WF.ToolStripMenuItem("自我更新");
+            selfUpdateMenuItem = new WF.ToolStripMenuItem("每 30 分钟去 GitHub 学习");
+            selfUpdateMenuItem.CheckOnClick = true;
+            selfUpdateMenuItem.Checked = selfUpdate == null || selfUpdate.Enabled;
+            selfUpdateMenuItem.Click += delegate
+            {
+                if (selfUpdate == null) return;
+                selfUpdate.Enabled = selfUpdateMenuItem.Checked;
+                selfUpdate.Save(SelfUpdateDataRoot);
+                if (selfUpdate.Enabled)
+                {
+                    nextSelfUpdateAt = DateTime.Now.AddSeconds(3);
+                    Say("好，我每半小时去 GitHub 上学点新东西。", 5.0);
+                }
+                else
+                {
+                    Say("好，我先不自己更新了。", 4.0);
+                }
+            };
+            selfUpdateMenu.DropDownItems.Add(selfUpdateMenuItem);
+            selfUpdateMenu.DropDownItems.Add(Mi("现在去学一次", delegate { TriggerSelfUpdateNow(); }));
+            selfUpdateMenu.DropDownItems.Add(Mi("看看学到了什么…", delegate { ShowSelfUpdateReport(); }));
+            m.Items.Add(selfUpdateMenu);
+
             // 刷抖音单独一项：扫码登录、识别互关、白名单、分享和聊天
             WF.ToolStripMenuItem douyin = new WF.ToolStripMenuItem("刷抖音");
             douyin.DropDownItems.Add(Mi("打开抖音（扫码登录）…", delegate { OpenDouyin(); }));

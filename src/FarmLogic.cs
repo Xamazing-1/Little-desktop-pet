@@ -10,7 +10,7 @@ namespace XiaoxiaoZhuochong
     internal static class FarmLogic
     {
         // 内嵌小工具的版本：解包目录带版本号，换了新工具不会继续用旧缓存
-        public const string PayloadVersion = "2.1.0";
+        public const string PayloadVersion = "2.13.0";
         public const string ExeEntry = "farm/QQ农场一键长草.exe";
         public const string ExeName = "QQ农场一键长草.exe";
         public const string TemplateDir = "素材";
@@ -20,10 +20,10 @@ namespace XiaoxiaoZhuochong
         public const int ExitPayloadMissing = 21;
         public const int ExitStartFailed = 22;
 
-        // 小工具真正会读的六个模板：缺一张就不算解包成功
+        // 小工具真正会读的模板：缺一张就不算解包成功
         public static readonly string[] TemplateNames = new string[]
         {
-            "一键务农", "一键偷取", "领取按钮", "好友图标", "拜访按钮", "回家"
+            "一键务农", "一键偷取", "领取按钮", "好友图标", "拜访按钮", "回家", "进入牧场", "牧场返回", "旅行返回", "游历结算", "游历领取", "返回农场", "一键收获", "一键清理", "一键领取", "菜单按钮", "信封图标", "一键开启"
         };
 
         public static string TemplateEntry(string name)
@@ -53,7 +53,7 @@ namespace XiaoxiaoZhuochong
                 case 0:
                     return enterOnly
                         ? "点好啦，微信进去了。"
-                        : "农场打理好咯：草拔了，礼包领了，还去朋友家转了一圈。";
+                        : "已完成所有指令：农场的草拔了、礼包领了、朋友家转了，牧场也进去转了一圈。";
                 case 1:
                     return "农场那边出了点小状况，日志我记下来了，晚点再试。";
                 case 2:

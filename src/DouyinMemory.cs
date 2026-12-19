@@ -277,6 +277,23 @@ namespace XiaoxiaoZhuochong
             return r.ToArray();
         }
 
+        /// <summary>最近自己发出的私信，按时间顺序（最新的在最后）；用于小鱼干/投喂限流。</summary>
+        private List<string> DouyinRecentOutgoingTexts(string contact, int max)
+        {
+            List<string> result = new List<string>();
+            if (max < 1) return result;
+            List<DouyinChatLine> lines = DouyinHistoryRecent(contact, max * 4 + 8);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (!lines[i].FromMe) continue;
+                string text = DouyinNormalizeMessageText(contact, lines[i].Text ?? "");
+                if (text.Length == 0) continue;
+                result.Add(text);
+            }
+            if (result.Count > max) result.RemoveRange(0, result.Count - max);
+            return result;
+        }
+
         private static bool DouyinHistoryLooksLikeCorrection(string text)
         {
             string s = text ?? "";

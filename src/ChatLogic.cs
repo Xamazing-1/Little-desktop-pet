@@ -28,6 +28,33 @@ namespace XiaoxiaoZhuochong
         public const int ChatMaxTokens = 480;          // 日常闲聊偏上限，给思考段留余量
         public const int ChatMaxTokensComplex = 768;   // 只有长问题/明确要解释时才临时放开
 
+        // 自我更新学到的小幅调参（不改类里的常量，方便测试复位）；只影响默认聊天请求。
+        private static double tunedTemperature = ChatTemperature;
+        private static double tunedTopP = ChatTopP;
+        private static int tunedTopK = ChatTopK;
+        private static double tunedFrequencyPenalty = ChatFrequencyPenalty;
+
+        public static double CurrentTemperature { get { return tunedTemperature; } }
+        public static double CurrentTopP { get { return tunedTopP; } }
+        public static int CurrentTopK { get { return tunedTopK; } }
+        public static double CurrentFrequencyPenalty { get { return tunedFrequencyPenalty; } }
+
+        public static void ApplyModelTuning(double temperature, double topP, int topK, double frequencyPenalty)
+        {
+            tunedTemperature = Math.Max(0.5, Math.Min(1.0, temperature));
+            tunedTopP = Math.Max(0.7, Math.Min(0.96, topP));
+            tunedTopK = Math.Max(20, Math.Min(80, topK));
+            tunedFrequencyPenalty = Math.Max(0.1, Math.Min(0.6, frequencyPenalty));
+        }
+
+        public static void ResetModelTuning()
+        {
+            tunedTemperature = ChatTemperature;
+            tunedTopP = ChatTopP;
+            tunedTopK = ChatTopK;
+            tunedFrequencyPenalty = ChatFrequencyPenalty;
+        }
+
         // 出口禁用词：模型一旦吐出这些词，从这里直接截断，后面的内容不再显示。
         // 同时作为请求里的 stop 序列，让服务端尽早停下，少浪费生成时间。
         public static readonly string[] StopPhrases = new string[] {
@@ -104,7 +131,7 @@ namespace XiaoxiaoZhuochong
         public static string BuildRequestJson(string model, string system, ChatTurn[] history, string user, int maxTokens)
         {
             return BuildRequestJson(model, system, history, user, maxTokens, true,
-                ChatTemperature, ChatTopP, ChatTopK, ChatFrequencyPenalty);
+                tunedTemperature, tunedTopP, tunedTopK, tunedFrequencyPenalty);
         }
 
         /// <summary>可指定流式与温度的版本；记忆提取用 stream=false / 低温度。</summary>
@@ -112,7 +139,7 @@ namespace XiaoxiaoZhuochong
                                               int maxTokens, bool stream, double temperature)
         {
             return BuildRequestJson(model, system, history, user, maxTokens, stream,
-                temperature, ChatTopP, ChatTopK, ChatFrequencyPenalty);
+                temperature, tunedTopP, tunedTopK, tunedFrequencyPenalty);
         }
 
         /// <summary>完整版本：采样参数显式传入，记忆提取可以把频率惩罚降到 0，避免影响 JSON 结构。</summary>

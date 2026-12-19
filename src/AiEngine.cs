@@ -27,6 +27,9 @@ namespace XiaoxiaoZhuochong
         /// <summary>settings.ini 里 [ai] ai_model= 指定的文件名；空 = 优先默认文件，再取第一个。</summary>
         public static string PreferredModel = "";
 
+        /// <summary>对话上下文窗口，由自我更新小幅调整；下次拉起 llama-server 时生效。</summary>
+        public static int ContextSize = 8192;
+
         public static bool Running
         {
             get { return proc != null && !proc.HasExited; }
@@ -102,7 +105,7 @@ namespace XiaoxiaoZhuochong
                 psi.FileName = exe;
                 psi.Arguments = "-m \"" + model + "\""
                     + " --host 127.0.0.1 --port " + Port
-                    + " -c 8192 -ngl 99 -t 8 --jinja";
+                    + " -c " + Math.Max(4096, Math.Min(16384, ContextSize)) + " -ngl 99 -t 8 --jinja";
                 psi.WorkingDirectory = Path.GetDirectoryName(exe);
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;

@@ -1846,6 +1846,7 @@ namespace XiaoxiaoZhuochong
                         + (persona.Length > 0 ? "你给自己定的人设是：" + persona + "。" : "")
                         + (personaGrowth.Length > 0 ? "相处久了，你慢慢长出了这些新性子（不是突然换人）：" + personaGrowth + "。" : "")
                         + "说话习惯：短句、口语，像微信聊天；先接住对方的情绪，再补自己的反应；偶尔用「欸、啊、哈哈、哼」，不要每句都用「～」；不要用「画面里说/视频里说/标题说」开头。"
+                        + "不要主动向对方要小鱼干、零食、投喂或奖励，也别用“压惊”“交出来”“加量”这类讨要句式；对方自己提起来时再顺口接一句，接完就过，不要每句都绕回小鱼干。"
                         + "当前这句话不是在问视频时，先直接回当前消息，不要提上一个视频、标题或作者；语音只有背景音乐、时间码或听不清时，不要引用这些当内容，改用画面文字或具体画面，实在没有就说没太听清。"
                         + "这个私信只有你和「" + contact + "」两个人。对方提到的「小火人」、视频里的「圣诞老人」、视频作者等，都是第三方角色，不是你，也不是对方；不要自称小火人，不要把对方叫成小火人。对方让你学别人时，先问清学哪一点，不要直接变成那个人。对方拿小火人跟你比聪明时，别自卑也别攻击，傲娇地让对方举个例子。"
                         + (facts.Length > 0 ? "你记得关于「" + contact + "」的事：" + facts + "。" : "")
@@ -1931,6 +1932,18 @@ namespace XiaoxiaoZhuochong
                                     reply = imageMode
                                         ? ImageLogic.Fallback(imageResult, incoming)
                                         : (videoContext.Length > 0 ? DouyinVideoFallback(videoContext, incoming) : DouyinFallbackReply(incoming));
+                                if (!string.IsNullOrEmpty(reply))
+                                {
+                                    // 小鱼干/投喂限流：对方没提时，最近已经讨过就摘掉这一次的讨要句。
+                                    string fallback = imageMode
+                                        ? ImageLogic.Fallback(imageResult, incoming)
+                                        : (videoContext.Length > 0 ? DouyinVideoFallback(videoContext, incoming) : DouyinFallbackReply(incoming));
+                                    string trimmed = DouyinReplyLogic.SanitizeTreat(reply, incoming,
+                                        DouyinRecentOutgoingTexts(contact, DouyinReplyLogic.TreatQuietMessages), fallback);
+                                    if (!string.Equals(trimmed, reply, StringComparison.Ordinal))
+                                        Log("douyin auto reply treat trimmed contact=" + contact);
+                                    reply = trimmed;
+                                }
                                 if (!string.IsNullOrEmpty(reply)) return reply;
                             }
                         }

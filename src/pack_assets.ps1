@@ -49,12 +49,14 @@ Add-File (Join-Path $Root "assets\fonts\OFL.txt") "fonts/OFL.txt" "fonts"
 Add-File (Join-Path $Root "assets\tray.ico") "tray.ico" "root"
 Add-File (Join-Path $Root "使用说明.txt") "使用说明.txt" "root"
 
-# 4) QQ农场一键长草（微信版）：内嵌独立小工具 exe 与六个模板
+# 4) QQ农场一键长草（微信版）：内嵌独立小工具 exe 与七个模板
 # 运行时由 Pet.Farm.cs 解到本机缓存再执行，发布目录仍然只有一个 小小桌宠.exe
 $farmDir = Join-Path $Root "assets\farm"
 Add-File (Join-Path $farmDir "QQ农场一键长草.exe") "farm/QQ农场一键长草.exe" "farm"
-foreach ($tplName in @("一键务农", "一键偷取", "领取按钮", "好友图标", "拜访按钮", "回家")) {
-    Add-File (Join-Path $farmDir "素材\$tplName.png") ("farm/素材/" + $tplName + ".png") "farm"
+# 直接按素材目录里的真实文件打包，新增模板不用再改这份清单
+$farmTpls = @(Get-ChildItem -LiteralPath (Join-Path $farmDir "素材") -Filter *.png | Sort-Object Name)
+foreach ($tpl in $farmTpls) {
+    Add-File $tpl.FullName ("farm/素材/" + $tpl.Name) "farm"
 }
 
 $manifest = [ordered]@{
@@ -67,7 +69,7 @@ $manifest = [ordered]@{
         @{ name = "fx"; path = "fx"; count = 1 },
         @{ name = "fonts"; path = "fonts"; count = 2 },
         @{ name = "root"; path = "."; count = 2 },
-        @{ name = "farm"; path = "farm"; count = 7 }
+        @{ name = "farm"; path = "farm"; count = (1 + $farmTpls.Count) }
     )
 }
 $manifestPath = Join-Path $outDir "assets_manifest.json"

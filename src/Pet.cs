@@ -349,6 +349,7 @@ private double hungerBase = 22.0;
             VisionEngine.MaxFrames = cfg.VisionMaxFrames;
             historyWriter = new AsyncTextFileWriter("pet-history", delegate(string s) { Log(s); });
             InitChatData();
+            InitSelfUpdate();
             LoadFrames();
             LoadPuff();
 

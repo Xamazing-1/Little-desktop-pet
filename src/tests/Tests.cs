@@ -72,7 +72,9 @@ namespace XiaoxiaoZhuochong.Tests
             TestMemoryTiers();
             TestDouyinConfig();
             TestDouyinAuto();
+            TestDouyinReply();
             TestDouyinPreference();
+            TestSelfUpdate();
             TestSocialPing();
             TestFarm();
             TestDouyinChatLog();
@@ -864,6 +866,185 @@ namespace XiaoxiaoZhuochong.Tests
             True("没有视频 URL 不分享", !DouyinAutoLogic.ShouldShareScheduled("今晚吃什么", ""), null);
         }
 
+        // ---------------------------------------------------------------- 抖音小鱼干限流
+        private static void TestDouyinReply()
+        {
+            True("小鱼干检测", DouyinReplyLogic.ContainsTreat("快给我塞条小鱼干压惊！"), null);
+            True("投喂检测", DouyinReplyLogic.ContainsTreat("快投喂我"), null);
+            True("普通回复不算小鱼干", !DouyinReplyLogic.ContainsTreat("这视频有点意思。"), null);
+            True("最近发过小鱼干", DouyinReplyLogic.RecentOutgoingHasTreat(
+                new string[] { "这个好看", "快给我小鱼干" }, 15), null);
+            True("超过窗口不算", !DouyinReplyLogic.RecentOutgoingHasTreat(
+                new string[] { "快给我小鱼干", "这个好看", "那个也好看" }, 2), null);
+
+            // 对方没提、最近也没讨过：允许偶尔出现一次。
+            string once = DouyinReplyLogic.SanitizeTreat("这视频有点意思，快给我小鱼干压惊！", "哈哈哈哈",
+                new string[] { "今天吃什么", "这个好看" }, "兜底");
+            True("偶尔一次不拦", once.Contains("小鱼干"), once);
+            // 对方主动提起：顺着接，不拦。
+            string given = DouyinReplyLogic.SanitizeTreat("哼，这口小鱼干归我啦！", "给你小鱼干",
+                new string[] { "快给我小鱼干压惊" }, "兜底");
+            True("对方提小鱼干不拦", given.Contains("小鱼干"), given);
+            // 最近讨过、对方没提：摘掉讨要的句子，保留正常反应。
+            string trimmed = DouyinReplyLogic.SanitizeTreat(
+                "那个胖青蛙还真挺搞笑的。喂，父亲，快夸我眼光好，小鱼干是不是该给我加个量了？", "哈哈哈哈",
+                new string[] { "快给我小鱼干压惊" }, "兜底");
+            True("重复讨要会摘掉", !DouyinReplyLogic.ContainsTreat(trimmed), trimmed);
+            True("摘完保留正常内容", trimmed.Contains("那个胖青蛙还真挺搞笑的"), trimmed);
+            // 整句都是讨要：摘完为空就用普通兜底。
+            string allTreat = DouyinReplyLogic.SanitizeTreat("哼，快把小鱼干交出来！", "哈哈哈哈",
+                new string[] { "快给我小鱼干压惊" }, "兜底回复");
+            Eq("整句讨要走兜底", "兜底回复", allTreat);
+            // 同句分句摘除。
+            string clause = DouyinReplyLogic.StripTreatSentences("那只狐狸真逗，快给我塞条小鱼干压惊！");
+            Eq("同句只摘讨要分句", "那只狐狸真逗！", clause);
+            string two = DouyinReplyLogic.StripTreatSentences("那只大肥鱼好孤单！哼，刚看完有点鼻酸，快给我塞条小鱼干压惊！");
+            Eq("保留同句前半句", "那只大肥鱼好孤单！哼，刚看完有点鼻酸！", two);
+
+            ChatProfile p = new ChatProfile();
+            p.PetName = "小鱼";
+            p.UserName = "阿枫";
+            p.Persona = "温柔活泼傲娇";
+            p.PersonaGrowth = "被数据刺痛会顺势讨小鱼干压惊|喊父亲要投喂时语气更理直气壮了|越来越会撒娇|被夸会嘴硬但心里开心";
+            Eq("成长记录过滤小鱼干", "越来越会撒娇；被夸会嘴硬但心里开心", ChatPersona.PersonaGrowthForPrompt(p.PersonaGrowth));
+            Eq("成长解析拒绝小鱼干", 0, ChatPersona.ParsePersonaTraits("被数据刺痛会顺势讨小鱼干压惊").Length);
+            Eq("成长合并不带入投喂", "越来越会撒娇", ChatPersona.MergePersonaGrowth("越来越会撒娇", new string[] { "喊父亲要投喂时语气更理直气壮了" }));
+            string growthPrompt = ChatPersona.BuildPersonaGrowthPrompt(p, "我：快给我小鱼干压惊！", "douyin");
+            True("成长提示禁止讨要小鱼干", growthPrompt.Contains("不要把讨要小鱼干"), null);
+            string mainPrompt = ChatLogic.SystemPrompt(p, 2, 120, null);
+            True("主对话提示少提小鱼干", mainPrompt.Contains("不要反复讨要小鱼干"), null);
+        }
+
+        // ---------------------------------------------------------------- 自我更新
+        private static void TestSelfUpdate()
+        {
+            string[] q = SelfUpdateLogic.BuildSearchQueries(0);
+            Eq("自我更新三类查询", 3, q.Length);
+            True("自我更新搜 AI 记忆", q[0].Contains("memory"), q[0]);
+            True("自我更新搜 AI 情绪", q[1].Contains("emotion"), q[1]);
+            True("自我更新搜 AI 架构", q[2].Contains("architecture"), q[2]);
+            True("自我更新关键词轮换", q[0] != SelfUpdateLogic.BuildSearchQueries(1)[0], null);
+            string searchUrl = SelfUpdateLogic.BuildSearchUrl("ai agent memory", 2);
+            True("自我更新搜索地址", searchUrl.StartsWith("https://api.github.com/search/repositories?q=ai%20agent%20memory", StringComparison.Ordinal), searchUrl);
+            True("自我更新搜索分页", searchUrl.Contains("page=2"), searchUrl);
+
+            string repoJson = "{\"total_count\":2,\"items\":[{"
+                + "\"full_name\":\"mem0ai/mem0\",\"description\":\"Memory layer for AI\","
+                + "\"html_url\":\"https://github.com/mem0ai/mem0\",\"default_branch\":\"main\","
+                + "\"language\":\"Python\",\"stargazers_count\":43210,\"topics\":[\"memory\",\"agent\"]},"
+                + "{\"full_name\":\"a/b\",\"description\":null,\"stargazers_count\":5}]}";
+            List<GitHubRepoInfo> repos = SelfUpdateLogic.ParseGithubSearch(repoJson, 5);
+            Eq("GitHub 结果条数", 2, repos.Count);
+            Eq("GitHub 仓库名", "mem0ai/mem0", repos[0].FullName);
+            Eq("GitHub 星标", 43210, repos[0].Stars);
+            Eq("GitHub 默认分支", "main", repos[0].DefaultBranch);
+            True("仓库标签解析", repos[0].Topics.Contains("memory"), repos[0].Topics);
+            Eq("README 地址", "https://raw.githubusercontent.com/mem0ai/mem0/main/README.md", SelfUpdateLogic.ReadmeUrl(repos[0]));
+            Eq("README API 地址", "https://api.github.com/repos/mem0ai/mem0/readme", SelfUpdateLogic.ApiReadmeUrl(repos[0]));
+
+            string md = "# Title\n\n[![badge](https://img.shields.io/x)](https://x)\n\n![img](a.png)\n\n"
+                + "Some useful text about memory.\n```csharp\nvar x=1;\n```\n<div>html</div>\n[link](https://example.com)";
+            string ex = SelfUpdateLogic.ExtractReadmeExcerpt(md, 400);
+            True("README 去徽章", !ex.Contains("shields.io"), ex);
+            True("README 去代码", !ex.Contains("var x=1"), ex);
+            True("README 留正文", ex.Contains("useful text about memory"), ex);
+            True("README 链接留字", ex.Contains("link") && !ex.Contains("example.com"), ex);
+            True("README 截断", SelfUpdateLogic.ExtractReadmeExcerpt(new string('猫', 500), 100).Length <= 106, null);
+
+            string modelText = "记忆：重要的事先说给自己听再慢慢归档\n记忆：无\n情绪：被冷落时先直接说不开心\n"
+                + "架构：回复前先查最近两条记忆\n提示：别急着给建议，先接住对方的情绪\n"
+                + "调参：context=12288; temperature=0.85; top_p=0.92; top_k=40; frequency_penalty=0.35";
+            SelfUpdateLearning learn = SelfUpdateLogic.ParseLearningOutput(modelText);
+            Eq("学习解析记忆", 1, learn.MemoryNotes.Count);
+            Eq("学习解析情绪", 1, learn.EmotionNotes.Count);
+            Eq("学习解析架构", 1, learn.ArchitectureNotes.Count);
+            Eq("学习解析提示", 1, learn.PromptNotes.Count);
+            True("学习解析调参", learn.TuningSpecified, null);
+            Eq("学习解析上下文", 12288, learn.ContextSize);
+            True("学习解析温度", Math.Abs(learn.Temperature - 0.85) < 0.0001, null);
+            True("学习解析 top_p", Math.Abs(learn.TopP - 0.92) < 0.0001, null);
+            Eq("学习解析 top_k", 40, learn.TopK);
+            True("学习解析频率惩罚", Math.Abs(learn.FrequencyPenalty - 0.35) < 0.0001, null);
+
+            SelfUpdateLearning bad = SelfUpdateLogic.ParseLearningOutput("调参：context=999999; temperature=2.5; top_p=0.1; top_k=5; frequency_penalty=9");
+            Eq("调参上下文夹取", 16384, bad.ContextSize);
+            True("调参温度夹取", Math.Abs(bad.Temperature - 1.0) < 0.0001, null);
+            True("调参 top_p 夹取", Math.Abs(bad.TopP - 0.7) < 0.0001, null);
+            Eq("调参 top_k 夹取", 20, bad.TopK);
+            True("调参频率惩罚夹取", Math.Abs(bad.FrequencyPenalty - 0.6) < 0.0001, null);
+            SelfUpdateLearning noLearn = SelfUpdateLogic.ParseLearningOutput("记忆：无\n调参：无");
+            Eq("无内容不记记忆", 0, noLearn.MemoryNotes.Count);
+            True("无参数不调参", !noLearn.TuningSpecified, null);
+
+            List<string> merged = SelfUpdateLogic.MergeNotes(new string[] { "a", "b" }, new string[] { "b", "c" }, 2);
+            Eq("学习笔记合并去重截断", "b；c", string.Join("；", merged.ToArray()));
+
+            SelfUpdateConfig cfg = new SelfUpdateConfig();
+            cfg.PromptNotes.Add("别急着给建议，先接住对方的情绪");
+            cfg.MemoryNotes.Add("重要的事多说一遍记得更牢");
+            string inject = SelfUpdateLogic.BuildPromptInjection(cfg);
+            True("自我更新提示词注入", inject.Contains("别急着给建议"), inject);
+            True("自我更新记忆注入", inject.Contains("重要的事多说一遍"), inject);
+            Eq("记忆方法提示", "重要的事多说一遍记得更牢", SelfUpdateLogic.BuildMemoryHint(cfg));
+
+            string dir = Path.Combine(Path.GetTempPath(), "xiaoxiao_selfupdate_" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            try
+            {
+                cfg.Enabled = false;
+                cfg.Runs = 3;
+                cfg.Cycle = 5;
+                cfg.ContextSize = 12288;
+                cfg.Temperature = 0.85;
+                cfg.TopP = 0.92;
+                cfg.TopK = 40;
+                cfg.FrequencyPenalty = 0.35;
+                cfg.SeenRepos.Add("a/b");
+                cfg.EmotionNotes.Add("先说不开心");
+                cfg.LastSources.Add("AI 记忆 · a/b · ★12");
+                cfg.Save(dir);
+                SelfUpdateConfig back = SelfUpdateConfig.Load(dir);
+                True("自我更新开关保存", !back.Enabled, null);
+                Eq("自我更新次数保存", 3, back.Runs);
+                Eq("自我更新轮次保存", 5, back.Cycle);
+                Eq("自我更新上下文保存", 12288, back.ContextSize);
+                True("自我更新温度保存", Math.Abs(back.Temperature - 0.85) < 0.0001, null);
+                Eq("自我更新看过仓库保存", 1, back.SeenRepos.Count);
+                Eq("自我更新情绪保存", "先说不开心", back.EmotionNotes.Count == 1 ? back.EmotionNotes[0] : "");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+
+            ChatLogic.ResetModelTuning();
+            string defaultJson = ChatLogic.BuildRequestJson("local", "system", new ChatTurn[0], "hi", 100);
+            True("模型默认温度", defaultJson.Contains("\"temperature\":0.9"), defaultJson);
+            ChatLogic.ApplyModelTuning(0.85, 0.92, 40, 0.25);
+            string tunedJson = ChatLogic.BuildRequestJson("local", "system", new ChatTurn[0], "hi", 100);
+            True("模型调参温度", tunedJson.Contains("\"temperature\":0.85"), tunedJson);
+            True("模型调参 top_p", tunedJson.Contains("\"top_p\":0.92"), tunedJson);
+            True("模型调参 top_k", tunedJson.Contains("\"top_k\":40"), tunedJson);
+            True("模型调参频率惩罚", tunedJson.Contains("\"frequency_penalty\":0.25"), tunedJson);
+            ChatLogic.ResetModelTuning();
+
+            ChatPersona.SetSelfUpdateHints("【小经验】测试提示", "记忆方法", "情绪方法");
+            ChatProfile p = new ChatProfile();
+            p.PetName = "小鱼";
+            p.UserName = "阿枫";
+            p.Persona = "温柔";
+            string sp = ChatPersona.BuildSystemPrompt(p, 2, 120, null);
+            True("主提示含自我更新", sp.Contains("测试提示"), null);
+            string mp = ChatPersona.BuildMemoryPrompt(p, "阿枫：今天好累");
+            True("记忆提示含自我更新方法", mp.Contains("记忆方法"), null);
+            string gp = ChatPersona.BuildPersonaGrowthPrompt(p, "我：嗯", "local");
+            True("成长提示含自我更新方法", gp.Contains("情绪方法"), null);
+            ChatPersona.SetSelfUpdateHints("", "", "");
+
+            True("从未学过要学", SelfUpdateLogic.NeedsRun(DateTime.MinValue, DateTime.Now, 30), null);
+            True("29 分钟不学", !SelfUpdateLogic.NeedsRun(DateTime.Now.AddMinutes(-29), DateTime.Now, 30), null);
+            True("31 分钟要学", SelfUpdateLogic.NeedsRun(DateTime.Now.AddMinutes(-31), DateTime.Now, 30), null);
+        }
+
         // ---------------------------------------------------------------- 抖音偏好
         private static void TestDouyinPreference()
         {
@@ -967,10 +1148,34 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("Farm 只点进入微信参数",
                 "-q -enter -log \"C:\\t\\farm.log\" -out \"C:\\t\\shortcut\"",
                 FarmLogic.BuildArgs(true, @"C:\t\farm.log", @"C:\t\shortcut"));
-            Eq("Farm 模板数量", 6, FarmLogic.TemplateNames.Length);
+            Eq("Farm 模板数量", 18, FarmLogic.TemplateNames.Length);
             Eq("Farm 模板资源名", "farm/素材/回家.png", FarmLogic.TemplateEntry("回家"));
             True("Farm 成功说法提农场",
                 FarmLogic.ResultLine(0, false).IndexOf("农场", StringComparison.Ordinal) >= 0, null);
+            True("Farm 成功说法报已完成所有指令",
+                FarmLogic.ResultLine(0, false).IndexOf("已完成所有指令", StringComparison.Ordinal) >= 0, null);
+            True("Farm 模板含旅行返回",
+ Array.IndexOf(FarmLogic.TemplateNames, "旅行返回") >= 0, null);
+ True("Farm 模板含游历领取",
+ Array.IndexOf(FarmLogic.TemplateNames, "游历领取") >= 0, null);
+ True("Farm 模板含牧场返回",
+ Array.IndexOf(FarmLogic.TemplateNames, "牧场返回") >= 0, null);
+ True("Farm 模板含进入牧场",
+                Array.IndexOf(FarmLogic.TemplateNames, "进入牧场") >= 0, null);
+            True("Farm 模板含返回农场",
+                Array.IndexOf(FarmLogic.TemplateNames, "返回农场") >= 0, null);
+            True("Farm 模板含一键收获",
+                Array.IndexOf(FarmLogic.TemplateNames, "一键收获") >= 0, null);
+            True("Farm 模板含一键清理",
+                Array.IndexOf(FarmLogic.TemplateNames, "一键清理") >= 0, null);
+            True("Farm 模板含一键领取",
+                Array.IndexOf(FarmLogic.TemplateNames, "一键领取") >= 0, null);
+            True("Farm 模板含菜单按钮",
+                Array.IndexOf(FarmLogic.TemplateNames, "菜单按钮") >= 0, null);
+            True("Farm 模板含信封图标",
+                Array.IndexOf(FarmLogic.TemplateNames, "信封图标") >= 0, null);
+            True("Farm 模板含一键开启",
+                Array.IndexOf(FarmLogic.TemplateNames, "一键开启") >= 0, null);
             True("Farm 只点进入微信成功",
                 FarmLogic.ResultLine(0, true).IndexOf("微信", StringComparison.Ordinal) >= 0, null);
             True("Farm 卡登录有提示",

@@ -636,8 +636,26 @@ namespace XiaoxiaoZhuochong
             }
             if (ShouldStopAutoDouyin()) return false;
             string thought = await AutoDouyinBuildThoughtAsync(vr, note);
-            if (string.IsNullOrEmpty(thought)) thought = DouyinAutoLogic.FallbackThought(vr.Title,
+            string fallbackThought = DouyinAutoLogic.FallbackThought(vr.Title,
                 note != null ? note.Facts : new string[0]);
+            if (string.IsNullOrEmpty(thought)) thought = fallbackThought;
+            // 分享感想也走小鱼干限流：对方没提、最近又已经讨过，就摘掉讨要的那句。
+            bool recentTreat = false;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                if (DouyinReplyLogic.RecentOutgoingHasTreat(
+                    DouyinRecentOutgoingTexts(targets[i], DouyinReplyLogic.TreatQuietMessages),
+                    DouyinReplyLogic.TreatQuietMessages))
+                {
+                    recentTreat = true;
+                    break;
+                }
+            }
+            string shareThought = DouyinReplyLogic.SanitizeTreat(thought, "", recentTreat, fallbackThought);
+            if (string.IsNullOrEmpty(shareThought)) shareThought = fallbackThought;
+            if (!string.Equals(shareThought, thought, StringComparison.Ordinal))
+                Log("auto douyin thought treat trimmed");
+            thought = shareThought;
             if (ShouldStopAutoDouyin()) return false;
             bool shared = await AutoDouyinShareToWhitelistAsync(vr, targets, thought);
             if (!shared) return false;
@@ -955,6 +973,7 @@ namespace XiaoxiaoZhuochong
                     + "视频类型和标签只帮你判断内容，不要像报分类一样读出来；可以自然带到，但不要每句都提。"
                     + "可以短句、停顿、口头语，可以有一句没什么用的承接；不用总结，不用讲道理。"
                     + "必须提到材料里明确出现的一个画面、角色或动作；不要编造台词、对话、情节或没看到的东西；不要写链接。"
+                    + "不要把「小鱼干」「压惊」「投喂」当成固定结尾，不要向人讨要小鱼干或零食；有情绪直接说，别每句都绕回小鱼干。"
                     + "不要说“我分享给你”“想发给你看看”，不要提 AI、模型、程序、系统、助手、桌宠。";
                 string prompt = "视频标题：" + (vr.Title ?? "")
                     + "\n作者：" + (vr.Author ?? "")

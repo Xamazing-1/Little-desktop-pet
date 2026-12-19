@@ -17,6 +17,7 @@ namespace XiaoxiaoZhuochong
         {
             MaybeMaintainMemories();
             MaybeCleanTempFiles();
+            MaybeRunSelfUpdate();
         }
 
         private void MaybeCleanTempFiles()
