@@ -246,6 +246,8 @@ namespace XiaoxiaoZhuochong
             List<DouyinConversation> list = ParseDouyinConversations(listRaw);
             douyinPollBacklog = list == null ? 0 : list.Count;
             if (list.Count == 0) return;
+            try { await DouyinMaybeAskSelfUpdateProposalAsync(list); }
+            catch (Exception aex) { Log("selfupdate proposal ask fail " + aex.Message); }
 
             // 排查用：放一个 video_retry.flag，就让当前白名单会话按“最新是视频”
             // 重跑一次完整链路；跑完自动删掉，不影响正常轮询。
@@ -624,6 +626,11 @@ namespace XiaoxiaoZhuochong
             }
 
             string incoming = DouyinNormalizeMessageText(contact, last.Text ?? "");
+            if (!imageHint && !videoHint)
+            {
+                bool proposalHandled = await DouyinHandleSelfUpdateProposalReplyAsync(contact, incoming, st);
+                if (proposalHandled) return true;
+            }
             string dedupe = incoming;
             if (imageHint)
             {
@@ -1716,6 +1723,104 @@ namespace XiaoxiaoZhuochong
             }
             if (ok) MarkDouyinMessageSent();
             return ok;
+        }
+
+        // ------------------------------------------------------------ 自我更新提案确认
+
+        // 自更新工作线程编译好候选版本后，在抖音白名单会话里问主人要不要装。
+        private async Task DouyinMaybeAskSelfUpdateProposalAsync(List<DouyinConversation> list)
+        {
+            try
+            {
+                string root = SelfUpdateDataRoot;
+                if (selfUpdate == null || !selfUpdate.AskOnDouyin) return;
+                if (!DouyinCfg.AutoSend) return;
+                SelfUpdateProposal p = SelfUpdateProposal.Load(root);
+                if (p == null || p.Status != "ready") return;
+                if (string.IsNullOrEmpty(p.Question)) return;
+                if (p.AskedAt != DateTime.MinValue && (DateTime.Now - p.AskedAt).TotalMinutes < 5) return;
+                string contact = "";
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                        if (DouyinCfg.IsAllowed(list[i].Name)) { contact = list[i].Name; break; }
+                }
+                if (contact.Length == 0 && DouyinCfg.Allowed.Count > 0) contact = DouyinCfg.Allowed[0];
+                if (contact.Length == 0) return;
+                p.Status = "asked";
+                p.Contact = contact;
+                p.AskedAt = DateTime.Now;
+                p.Save(root);
+                bool sent = await DouyinMonitorSendForcedTextAsync(contact, p.Question);
+                Log("selfupdate proposal ask " + contact + " ok=" + sent + " title=" + p.Title);
+                if (!sent)
+                {
+                    p.Status = "ready";
+                    p.Save(root);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("selfupdate proposal ask error " + ex.Message);
+            }
+        }
+
+        // 主人在抖音回复「同意 / 不用」时处理；其它普通聊天不拦截。
+        private async Task<bool> DouyinHandleSelfUpdateProposalReplyAsync(string contact, string incoming, DouyinAutoState st)
+        {
+            try
+            {
+                string root = SelfUpdateDataRoot;
+                SelfUpdateProposal p = SelfUpdateProposal.Load(root);
+                if (p == null || p.Status != "asked") return false;
+                if (!string.Equals(p.Contact ?? "", contact ?? "", StringComparison.OrdinalIgnoreCase)) return false;
+                string kind = SelfUpdateLogic.ClassifyProposalReply(incoming);
+                if (kind.Length == 0) return false;
+
+                bool install = kind == "accept";
+                string ack;
+                if (!install)
+                {
+                    ack = "行，那先不改这个，等遇到更合适的再说。";
+                    SelfUpdateProposal.Clear(root);
+                    Log("selfupdate proposal rejected by " + contact);
+                }
+                else if (!File.Exists(SelfUpdateProposal.CandidateExePath(root))
+                    || !File.Exists(SelfUpdateProposal.CodePath(root)))
+                {
+                    ack = "刚才那个更新包不见了，我下回再问你。";
+                    SelfUpdateProposal.Clear(root);
+                    install = false;
+                    Log("selfupdate proposal accepted but files missing");
+                }
+                else
+                {
+                    ack = "好，我这就把「" + ChatLogic.Shorten(p.Title, 20) + "」装上，等我一下。";
+                    p.Status = "accepted";
+                    p.Save(root);
+                    Log("selfupdate proposal accepted by " + contact + " title=" + p.Title);
+                }
+
+                bool sent = await DouyinMonitorSendAsync(ack);
+                st.LastIncoming = incoming;
+                st.Pending = false;
+                st.CooldownUntil = DateTime.Now.AddSeconds(15);
+                st.Preview = ack;
+                if (sent)
+                {
+                    st.SendsThisHour++;
+                    DouyinHistoryAppend(contact, true, ack, DateTime.Now);
+                    DouyinPersonaTurn(contact);
+                    Say(ack, 6.0);
+                }
+                if (install) ScheduleSelfUpdateApply();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log("selfupdate proposal reply fail " + ex.Message);
+                return false;
+            }
         }
 
         // ------------------------------------------------------------ 生成回复

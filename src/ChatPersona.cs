@@ -970,6 +970,11 @@ namespace XiaoxiaoZhuochong
             {
                 sb.Append(SelfUpdatePrompt);
             }
+            string generatedPrompt = SelfUpdateGeneratedRuntime.ExtraPrompt();
+            if (generatedPrompt.Length > 0)
+            {
+                sb.Append("【最近学会的小习惯】").Append(generatedPrompt).Append("。");
+            }
             sb.Append("当前好感度 ").Append(((int)Math.Round(affection)).ToString()).Append("（0~200）。");
             return sb.ToString();
         }

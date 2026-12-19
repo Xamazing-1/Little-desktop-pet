@@ -268,6 +268,24 @@ namespace XiaoxiaoZhuochong
                 return;
             }
 
+            // 自我更新编译进来的小功能：命中特殊句子就直接回，不占用本地模型。
+            string featureReply = SelfUpdateGeneratedRuntime.HandleCommand(text);
+            if (featureReply.Length > 0)
+            {
+                chatHistory.Add(new ChatTurn("user", text));
+                AppendHistory(chatHistory[chatHistory.Count - 1]);
+                chatHistory.Add(new ChatTurn("assistant", featureReply));
+                AppendHistory(chatHistory[chatHistory.Count - 1]);
+                RewriteHistory();
+                profile.TurnsSinceMemory++;
+                profile.TurnsSincePersona++;
+                SaveProfile();
+                Say(featureReply, 12.0);
+                chatHint.Visibility = Visibility.Visible;
+                try { chatInput.Focus(); Keyboard.Focus(chatInput); } catch { }
+                return;
+            }
+
             // 她上一句在提问的话，这一句优先当作回答来学；学完再正常闲聊。
             string learnedContext = "";
             bool answeredPending = false;
@@ -440,6 +458,10 @@ namespace XiaoxiaoZhuochong
                 {
                     Log("selfcheck main fail " + sex.Message);
                 }
+
+                // 自我更新生成的小优化：只做最后一步微调，出错就保留原回复。
+                string tunedShown = SelfUpdateGeneratedRuntime.TransformReply(user, shown);
+                if (!string.IsNullOrEmpty(tunedShown)) shown = ChatLogic.Shorten(tunedShown, 72);
 
                 // 她如果是在问“这个我不懂/没听明白”，把标记去掉再显示，并记住这个问题。
                 bool marked = AskLogic.HasMarker(shown);

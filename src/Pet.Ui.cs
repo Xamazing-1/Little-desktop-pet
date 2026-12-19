@@ -495,7 +495,31 @@ namespace XiaoxiaoZhuochong
                 }
             };
             selfUpdateMenu.DropDownItems.Add(selfUpdateMenuItem);
+            selfUpdateCodeMenuItem = new WF.ToolStripMenuItem("读 GitHub 源码改程序（先编译再问我）");
+            selfUpdateCodeMenuItem.CheckOnClick = true;
+            selfUpdateCodeMenuItem.Checked = selfUpdate == null || selfUpdate.CodeUpdatesEnabled;
+            selfUpdateCodeMenuItem.Click += delegate
+            {
+                if (selfUpdate == null) return;
+                selfUpdate.CodeUpdatesEnabled = selfUpdateCodeMenuItem.Checked;
+                selfUpdate.Save(SelfUpdateDataRoot);
+                Say(selfUpdate.CodeUpdatesEnabled ? "好，以后读到合适的源码我会先写一版试试。" : "行，先不改程序本身。", 4.0);
+            };
+            selfUpdateMenu.DropDownItems.Add(selfUpdateCodeMenuItem);
+            selfUpdateAskMenuItem = new WF.ToolStripMenuItem("改代码前在抖音问我");
+            selfUpdateAskMenuItem.CheckOnClick = true;
+            selfUpdateAskMenuItem.Checked = selfUpdate == null || selfUpdate.AskOnDouyin;
+            selfUpdateAskMenuItem.Click += delegate
+            {
+                if (selfUpdate == null) return;
+                selfUpdate.AskOnDouyin = selfUpdateAskMenuItem.Checked;
+                selfUpdate.Save(SelfUpdateDataRoot);
+                Say(selfUpdate.AskOnDouyin ? "好，改程序前我会先在抖音问你。" : "行，那我先不问了。", 4.0);
+            };
+            selfUpdateMenu.DropDownItems.Add(selfUpdateAskMenuItem);
+            selfUpdateMenu.DropDownItems.Add(new WF.ToolStripSeparator());
             selfUpdateMenu.DropDownItems.Add(Mi("现在去学一次", delegate { TriggerSelfUpdateNow(); }));
+            selfUpdateMenu.DropDownItems.Add(Mi("读源码给我加个新功能…", delegate { TriggerSelfUpdateProposalNow(); }));
             selfUpdateMenu.DropDownItems.Add(Mi("看看学到了什么…", delegate { ShowSelfUpdateReport(); }));
             m.Items.Add(selfUpdateMenu);
 

@@ -13,10 +13,14 @@ namespace XiaoxiaoZhuochong
     internal sealed class SelfUpdateConfig
     {
         public bool Enabled = true;
+        public bool CodeUpdatesEnabled = true;
+        public bool AskOnDouyin = true;
         public DateTime LastRunAt = DateTime.MinValue;
         public DateTime LastAttemptAt = DateTime.MinValue;
+        public DateTime LastProposalAt = DateTime.MinValue;
         public int Runs = 0;
         public int Cycle = 0;
+        public int ProposalsMade = 0;
 
         public int ContextSize = SelfUpdateLogic.DefaultContextSize;
         public double Temperature = SelfUpdateLogic.DefaultTemperature;
@@ -71,8 +75,12 @@ namespace XiaoxiaoZhuochong
                     string k = line.Substring(0, eq).Trim();
                     string v = line.Substring(eq + 1).Trim();
                     if (k == "enabled") c.Enabled = v != "0";
+                    else if (k == "code_updates") c.CodeUpdatesEnabled = v != "0";
+                    else if (k == "ask_douyin") c.AskOnDouyin = v != "0";
                     else if (k == "last_run") c.LastRunAt = ParseTime(v);
                     else if (k == "last_attempt") c.LastAttemptAt = ParseTime(v);
+                    else if (k == "last_proposal") c.LastProposalAt = ParseTime(v);
+                    else if (k == "proposals_made") { int n; if (int.TryParse(v, out n)) c.ProposalsMade = Math.Max(0, n); }
                     else if (k == "runs") { int n; if (int.TryParse(v, out n)) c.Runs = Math.Max(0, n); }
                     else if (k == "cycle") { int n; if (int.TryParse(v, out n)) c.Cycle = Math.Max(0, n); }
                     else if (k == "context") { int n; if (int.TryParse(v, out n)) c.ContextSize = SelfUpdateLogic.ClampContextSize(n); }
@@ -102,8 +110,12 @@ namespace XiaoxiaoZhuochong
                 {
                     "# 小小桌宠 · 自我更新状态",
                     "enabled=" + (Enabled ? "1" : "0"),
+                    "code_updates=" + (CodeUpdatesEnabled ? "1" : "0"),
+                    "ask_douyin=" + (AskOnDouyin ? "1" : "0"),
                     "last_run=" + FormatTime(LastRunAt),
                     "last_attempt=" + FormatTime(LastAttemptAt),
+                    "last_proposal=" + FormatTime(LastProposalAt),
+                    "proposals_made=" + ProposalsMade.ToString(CultureInfo.InvariantCulture),
                     "runs=" + Runs.ToString(CultureInfo.InvariantCulture),
                     "cycle=" + Cycle.ToString(CultureInfo.InvariantCulture),
                     "context=" + ContextSize.ToString(CultureInfo.InvariantCulture),

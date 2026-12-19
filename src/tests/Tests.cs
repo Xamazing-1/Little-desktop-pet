@@ -919,10 +919,12 @@ namespace XiaoxiaoZhuochong.Tests
         private static void TestSelfUpdate()
         {
             string[] q = SelfUpdateLogic.BuildSearchQueries(0);
-            Eq("自我更新三类查询", 3, q.Length);
+            Eq("自我更新四类查询", 4, q.Length);
             True("自我更新搜 AI 记忆", q[0].Contains("memory"), q[0]);
             True("自我更新搜 AI 情绪", q[1].Contains("emotion"), q[1]);
             True("自我更新搜 AI 架构", q[2].Contains("architecture"), q[2]);
+            True("自我更新搜 AI 新功能", q[3].Contains("pet") || q[3].Contains("agent"), q[3]);
+            Eq("自我更新四个分类名", 4, SelfUpdateLogic.TopicLabels.Length);
             True("自我更新关键词轮换", q[0] != SelfUpdateLogic.BuildSearchQueries(1)[0], null);
             string searchUrl = SelfUpdateLogic.BuildSearchUrl("ai agent memory", 2);
             True("自我更新搜索地址", searchUrl.StartsWith("https://api.github.com/search/repositories?q=ai%20agent%20memory", StringComparison.Ordinal), searchUrl);
@@ -991,8 +993,12 @@ namespace XiaoxiaoZhuochong.Tests
             try
             {
                 cfg.Enabled = false;
+                cfg.CodeUpdatesEnabled = false;
+                cfg.AskOnDouyin = false;
                 cfg.Runs = 3;
                 cfg.Cycle = 5;
+                cfg.ProposalsMade = 2;
+                cfg.LastProposalAt = new DateTime(2026, 12, 19, 10, 0, 0);
                 cfg.ContextSize = 12288;
                 cfg.Temperature = 0.85;
                 cfg.TopP = 0.92;
@@ -1004,6 +1010,10 @@ namespace XiaoxiaoZhuochong.Tests
                 cfg.Save(dir);
                 SelfUpdateConfig back = SelfUpdateConfig.Load(dir);
                 True("自我更新开关保存", !back.Enabled, null);
+                True("自我更新代码开关保存", !back.CodeUpdatesEnabled, null);
+                True("自我更新询问开关保存", !back.AskOnDouyin, null);
+                Eq("自我更新提案次数保存", 2, back.ProposalsMade);
+                Eq("自我更新提案时间保存", "2026-12-19 10:00:00", back.LastProposalAt.ToString("yyyy-MM-dd HH:mm:ss"));
                 Eq("自我更新次数保存", 3, back.Runs);
                 Eq("自我更新轮次保存", 5, back.Cycle);
                 Eq("自我更新上下文保存", 12288, back.ContextSize);
@@ -1039,6 +1049,88 @@ namespace XiaoxiaoZhuochong.Tests
             string gp = ChatPersona.BuildPersonaGrowthPrompt(p, "我：嗯", "local");
             True("成长提示含自我更新方法", gp.Contains("情绪方法"), null);
             ChatPersona.SetSelfUpdateHints("", "", "");
+
+            // ---------------------------------------------------------------- 代码读取与提案
+            string treeJson = "{\"tree\":["
+                + "{\"path\":\"README.md\",\"type\":\"blob\",\"size\":2000},"
+                + "{\"path\":\"src/memory/agent.py\",\"type\":\"blob\",\"size\":5000},"
+                + "{\"path\":\"tests/test_memory.py\",\"type\":\"blob\",\"size\":3000},"
+                + "{\"path\":\"node_modules/x.js\",\"type\":\"blob\",\"size\":3000},"
+                + "{\"path\":\"src/prompt_router.cs\",\"type\":\"blob\",\"size\":8000},"
+                + "{\"path\":\"src/huge.py\",\"type\":\"blob\",\"size\":90000}]}";
+            List<GitHubCodeFile> codeFiles = SelfUpdateLogic.PickCodeFiles(treeJson, 2);
+            Eq("GitHub 源码文件数量", 2, codeFiles.Count);
+            True("GitHub 源码优先记忆", codeFiles[0].Path.Contains("memory") || codeFiles[0].Path.Contains("prompt"), codeFiles[0].Path);
+            True("GitHub 源码跳过测试和大文件", !codeFiles[0].Path.Contains("test") && !codeFiles[0].Path.Contains("huge"), codeFiles[0].Path);
+            Eq("GitHub 树地址", "https://api.github.com/repos/mem0ai/mem0/git/trees/main?recursive=1", SelfUpdateLogic.TreeUrl(repos[0]));
+            Eq("GitHub 源码地址", "https://api.github.com/repos/mem0ai/mem0/contents/src/memory/agent.py?ref=main", SelfUpdateLogic.ApiContentUrl(repos[0], "src/memory/agent.py"));
+            True("源码摘录截断", SelfUpdateLogic.ExtractCodeExcerpt(new string('a', 400), 200).Length <= 210, null);
+
+            string proposalRaw = "标题：多接一句关心\n说明：对方说累的时候，回复末尾多一句轻一点的关心。\n```csharp\n"
+                + "using System;\nnamespace XiaoxiaoZhuochong\n{\n    internal static class SelfUpdateGenerated\n    {\n"
+                + "        public static string ExtraPrompt() { return \"对方说累时别急着给建议\"; }\n"
+                + "        public static string HandleCommand(string userText) { return \"\"; }\n"
+                + "        public static string TransformReply(string userText, string reply) { return reply; }\n"
+                + "    }\n}\n```";
+            SelfUpdateCodeProposal prop = SelfUpdateLogic.ParseCodeProposal(proposalRaw);
+            Eq("提案标题解析", "多接一句关心", prop.Title);
+            Eq("提案说明解析", "对方说累的时候，回复末尾多一句轻一点的关心。", prop.Summary);
+            True("提案代码解析", prop.Code.Contains("class SelfUpdateGenerated") && prop.Code.Contains("TransformReply"), prop.Code);
+            SelfUpdateCodeProposal noneProp = SelfUpdateLogic.ParseCodeProposal("标题：无\n说明：不适合");
+            Eq("提案无内容", "", noneProp.Title);
+            string reason;
+            True("提案代码安全校验", SelfUpdateLogic.ValidateGeneratedCode(prop.Code, out reason), reason);
+            string badCode = "using System.IO;\nnamespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){File.Delete(\"x\");return \"\";} public static string TransformReply(string a,string b){return b;} } }";
+            True("提案拦截文件调用", !SelfUpdateLogic.ValidateGeneratedCode(badCode, out reason) && reason.Contains("System.IO"), reason);
+            string dangerCode = "namespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){return \"\";} public static string TransformReply(string a,string b){System.Diagnostics.Process.Start(\"x\");return b;} } }";
+            True("提案拦截进程调用", !SelfUpdateLogic.ValidateGeneratedCode(dangerCode, out reason), reason);
+
+            string askQ = SelfUpdateLogic.BuildDouyinProposalQuestion("多接一句关心", "对方说累的时候多一句关心");
+            True("抖音提问带标题", askQ.Contains("多接一句关心") && askQ.Contains("同意"), askQ);
+            True("抖音提问带说明", askQ.Contains("多一句关心"), askQ);
+            Eq("同意识别", "accept", SelfUpdateLogic.ClassifyProposalReply("同意"));
+            Eq("可以识别", "accept", SelfUpdateLogic.ClassifyProposalReply("好呀，装上吧"));
+            Eq("拒绝优先识别", "reject", SelfUpdateLogic.ClassifyProposalReply("不同意"));
+            Eq("不用识别", "reject", SelfUpdateLogic.ClassifyProposalReply("不用了"));
+            Eq("普通聊天不识别", "", SelfUpdateLogic.ClassifyProposalReply("今天好累啊"));
+            True("提案冷却", !SelfUpdateLogic.NeedsProposal(DateTime.Now.AddHours(-1), DateTime.Now, 6), null);
+            True("提案冷却结束", SelfUpdateLogic.NeedsProposal(DateTime.Now.AddHours(-7), DateTime.Now, 6), null);
+            string codePrompt = SelfUpdateLogic.BuildCodeProposalPrompt(repos, new string[] { "【demo】\npublic class A {}" }, "old code", "error CS1002");
+            True("提案提示包含源码", codePrompt.Contains("public class A"), null);
+            True("提案提示包含编译错误", codePrompt.Contains("error CS1002"), null);
+            True("提案提示包含方法模板", codePrompt.Contains("TransformReply"), null);
+
+            string pdir = Path.Combine(Path.GetTempPath(), "xiaoxiao_proposal_" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            try
+            {
+                SelfUpdateProposal saved = new SelfUpdateProposal();
+                saved.Status = "asked";
+                saved.CreatedAt = new DateTime(2026, 12, 19, 12, 0, 0);
+                saved.AskedAt = new DateTime(2026, 12, 19, 12, 5, 0);
+                saved.Contact = "阿枫";
+                saved.Title = "多接一句关心";
+                saved.Summary = "说明";
+                saved.Question = "要装吗？";
+                saved.Save(pdir);
+                SelfUpdateProposal loaded = SelfUpdateProposal.Load(pdir);
+                True("提案读写", loaded != null, null);
+                Eq("提案状态保存", "asked", loaded.Status);
+                Eq("提案联系人保存", "阿枫", loaded.Contact);
+                Eq("提案标题保存", "多接一句关心", loaded.Title);
+                Directory.CreateDirectory(SelfUpdateProposal.ProposalDir(pdir));
+                File.WriteAllText(SelfUpdateProposal.CodePath(pdir), "code");
+                File.WriteAllText(SelfUpdateProposal.CandidateExePath(pdir), "exe");
+                SelfUpdateProposal.Clear(pdir);
+                True("提案清理待确认", SelfUpdateProposal.Load(pdir) == null, null);
+                True("提案清理候选", !File.Exists(SelfUpdateProposal.CodePath(pdir)) && !File.Exists(SelfUpdateProposal.CandidateExePath(pdir)), null);
+            }
+            finally
+            {
+                try { Directory.Delete(pdir, true); } catch { }
+            }
+            Eq("生成扩展默认提示", "", SelfUpdateGeneratedRuntime.ExtraPrompt());
+            Eq("生成扩展默认命令", "", SelfUpdateGeneratedRuntime.HandleCommand("你好"));
+            Eq("生成扩展默认回复", "原回复", SelfUpdateGeneratedRuntime.TransformReply("你好", "原回复"));
 
             True("从未学过要学", SelfUpdateLogic.NeedsRun(DateTime.MinValue, DateTime.Now, 30), null);
             True("29 分钟不学", !SelfUpdateLogic.NeedsRun(DateTime.Now.AddMinutes(-29), DateTime.Now, 30), null);
