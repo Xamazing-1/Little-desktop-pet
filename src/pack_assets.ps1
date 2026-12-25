@@ -1,4 +1,4 @@
-# 小小桌宠 · 生成内置资源包 assets.pak
+﻿# 小小桌宠 · 生成内置资源包 assets.pak
 # 只收集运行时会用到的帧、字体、图标、对话框和说明；开发素材不进包。
 # 产物：src\build\assets.pak，由 build_single.ps1 用 csc /resource 嵌进 exe。
 # 这是自定义的只读包（XXPK1），比 ZIP 少一层运行时解析，读取更稳、启动更省内存。

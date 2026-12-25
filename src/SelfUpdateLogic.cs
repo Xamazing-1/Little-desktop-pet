@@ -400,9 +400,9 @@ namespace XiaoxiaoZhuochong
             sb.Append("```csharp\nusing System;\nusing System.Text;\nusing System.Collections.Generic;\nusing System.Text.RegularExpressions;\n\nnamespace XiaoxiaoZhuochong\n{\n    internal static class SelfUpdateGenerated\n    {\n");
             sb.Append("        // 额外附在聊天提示词后面的规则，最多 180 字；不需要就返回空字符串\n");
             sb.Append("        public static string ExtraPrompt() { return \"\"; }\n");
-            sb.Append("        // 用户在本地聊天输入特殊句子时直接给一句回复；平时返回空字符串\n");
+            sb.Append("        // 用户在本地聊天输入特殊句子（例如 /口令）时直接给一句回复；其它输入必须返回空字符串，不能对所有话都回复\n");
             sb.Append("        public static string HandleCommand(string userText) { return \"\"; }\n");
-            sb.Append("        // 对模型生成的回复做最后微调；不需要改就原样返回 reply。也可以在末尾加 [表情:开心] 让桌宠配表情包\n");
+            sb.Append("        // 对模型生成的回复做最后微调；不需要改就原样返回 reply。只有满足明确条件时才在末尾加 [表情:开心]\n");
             sb.Append("        public static string TransformReply(string userText, string reply) { return reply; }\n");
             sb.Append("        // 想给这句回复配一张表情包就返回名字：happy、love、shy、sad、angry、cheer、sleepy、curious、hug；不配就返回空字符串\n");
             sb.Append("        public static string PickSticker(string userText, string reply) { return \"\"; }\n");
@@ -410,6 +410,7 @@ namespace XiaoxiaoZhuochong
             sb.Append("        public static string PickDouyinSticker(string contact, string userText, string reply) { return \"\"; }\n");
             sb.Append("    }\n}\n```\n");
             sb.Append("聊天回复可以配内置表情包：本地聊天用 PickSticker，抖音私信用 PickDouyinSticker，或者 TransformReply 在回复末尾加 [表情:开心]；不要自己编名字。抖音私信里的表情包会作为单独一张图发出去，别每句都配。\n");
+            sb.Append("HandleCommand 必须先用 if 判断具体的特殊句子（比如 userText == \"…\" 或 Contains(\"…\")），其它输入返回空字符串；不要无条件回复任何输入。TransformReply 不要每句都加表情，只有明确条件满足时才加，否则原样返回 reply。表情标记里只能用 happy、love、shy、sad、angry、cheer、sleepy、curious、hug 或对应中文名（开心、喜欢、害羞、委屈、生气、加油、困困、疑问、抱抱），不要写感谢、比耶、鼓掌这类其他名字。\n");
             sb.Append("限制：只能用 System、System.Text、System.Collections.Generic、System.Text.RegularExpressions；不能用 System.IO、System.Net、System.Diagnostics、System.Reflection、System.Runtime.InteropServices、Process、Registry、Thread、Task、Environment.Exit、unsafe、DllImport；不要输出 using 以外的顶层语句。编译环境是 C# 5（旧 csc 4.0），不能用 $ 字符串插值、?.、nameof、元组、=> 表达式体和默认参数。回复保持 1~3 句、最多 80 字。\n");
             sb.Append("输出格式只要三行加一段代码，不要解释：\n标题：不超过 18 个字\n说明：不超过 70 个字，说清楚加了什么、对桌宠有什么用\n```csharp\n完整代码\n```\n");
             if (!string.IsNullOrEmpty(previousCode))
@@ -492,6 +493,52 @@ namespace XiaoxiaoZhuochong
             return string.IsNullOrEmpty(status) ? "没有待确认的更新" : status;
         }
 
+        private static string StripCodeComments(string code)
+        {
+            string s = Regex.Replace(code ?? "", @"/\*[\s\S]*?\*/", " ");
+            return Regex.Replace(s, @"//[^\n]*", " ");
+        }
+
+        private static string ExtractMethodBody(string code, string methodName)
+        {
+            if (string.IsNullOrEmpty(code)) return "";
+            Match sig = Regex.Match(code, @"\b" + Regex.Escape(methodName) + @"\s*\([^)]*\)\s*\{");
+            if (!sig.Success) return "";
+            int start = sig.Index + sig.Length;
+            int depth = 1;
+            for (int i = start; i < code.Length; i++)
+            {
+                char c = code[i];
+                if (c == '"' || c == '\'')
+                {
+                    char quote = c;
+                    i++;
+                    while (i < code.Length)
+                    {
+                        if (code[i] == '\\') { i += 2; continue; }
+                        if (code[i] == quote) break;
+                        i++;
+                    }
+                    continue;
+                }
+                if (c == '{') depth++;
+                else if (c == '}')
+                {
+                    depth--;
+                    if (depth == 0) return code.Substring(start, i - start);
+                }
+            }
+            return "";
+        }
+
+        private static bool BodyHasCondition(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return false;
+            string b = Regex.Replace(body, @"@?""(\\.|[^""\\])*""", "\"\"");
+            b = Regex.Replace(b, @"\s+", " ");
+            return Regex.IsMatch(b, @"\bif\s*\(|\bswitch\s*\(|\?|==|!=|\bIndexOf\b|\bContains\b|\bStartsWith\b|\bEndsWith\b|\bEquals\b|\bRegex\b");
+        }
+
         /// <summary>代码进入编译前的硬性检查：只允许纯文本逻辑，挡掉文件、网络、进程、注册表和反射。</summary>
         public static bool ValidateGeneratedCode(string code, out string reason)
         {
@@ -507,10 +554,9 @@ namespace XiaoxiaoZhuochong
                 || s.IndexOf("PickSticker", StringComparison.Ordinal) < 0
                 || s.IndexOf("PickDouyinSticker", StringComparison.Ordinal) < 0)
             { reason = "缺少必需的方法"; return false; }
+            string noComments = StripCodeComments(s);
             // 去掉注释和字符串再查危险调用，避免注释里写个名字就被误杀
-            string scan = Regex.Replace(s, @"/\*[\s\S]*?\*/", " ");
-            scan = Regex.Replace(scan, @"//[^\n]*", " ");
-            scan = Regex.Replace(scan, @"@?""(\\.|[^""\\])*""", "\"\"");
+            string scan = Regex.Replace(noComments, @"@?""(\\.|[^""\\])*""", "\"\"");
             string[] forbidden = new string[]
             {
                 "System.IO", "System.Net", "System.Diagnostics", "System.Reflection",
@@ -529,6 +575,30 @@ namespace XiaoxiaoZhuochong
                     reason = "包含不允许的调用：" + forbidden[i];
                     return false;
                 }
+            }
+            // HandleCommand 不能吞掉所有本地聊天：要么只返回空字符串，要么先按具体句子判断。
+            string handleBody = ExtractMethodBody(s, "HandleCommand");
+            if (handleBody.Length == 0) { reason = "缺少 HandleCommand 方法体"; return false; }
+            string handleNorm = Regex.Replace(StripCodeComments(handleBody), @"\s+", "");
+            bool handleEmptyOnly = handleNorm.Length == 0 || handleNorm == "return\"\";" || handleNorm == "returnstring.Empty;";
+            if (!handleEmptyOnly && !BodyHasCondition(handleBody))
+            { reason = "HandleCommand 不能对所有输入都直接回复"; return false; }
+            // TransformReply 可以微调回复，但不能不分条件地给每句话都塞表情标记。
+            string transformBody = ExtractMethodBody(s, "TransformReply");
+            if (transformBody.Length == 0) { reason = "缺少 TransformReply 方法体"; return false; }
+            string transformNoComments = StripCodeComments(transformBody);
+            bool mentionsTag = Regex.IsMatch(transformNoComments, @"[\[【（(]\s*(?:表情包?|贴纸|sticker|emoji)\s*[:：]", RegexOptions.IgnoreCase);
+            if (mentionsTag && !BodyHasCondition(transformNoComments))
+            { reason = "TransformReply 不能每句都加表情，需要先判断条件"; return false; }
+            // 表情标记里写的名字必须是内置表情或它的别名。
+            MatchCollection tags = Regex.Matches(noComments,
+                @"[\[【（(]\s*(?:表情包?|贴纸|sticker|emoji)\s*[:：]\s*([^\]】）)""\r\n]{1,12}?)\s*[\]】）)]",
+                RegexOptions.IgnoreCase);
+            for (int i = 0; i < tags.Count; i++)
+            {
+                string tagName = tags[i].Groups[1].Value.Trim();
+                if (tagName.Length == 0 || StickerLogic.NormalizeName(tagName).Length == 0)
+                { reason = "表情名字不认识：" + tagName; return false; }
             }
             return true;
         }

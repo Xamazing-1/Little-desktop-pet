@@ -144,6 +144,23 @@ namespace XiaoxiaoZhuochong
                 text += "\n\n待确认更新：" + pending.Title + "（" + SelfUpdateLogic.ProposalStatusText(pending.Status) + "）";
                 if (!string.IsNullOrEmpty(pending.Summary)) text += "\n" + pending.Summary;
             }
+            try
+            {
+                string hist = Path.Combine(SelfUpdateConfig.StateDir(root), "history.log");
+                if (File.Exists(hist))
+                {
+                    string[] lines = File.ReadAllLines(hist, Encoding.UTF8);
+                    for (int i = lines.Length - 1; i >= 0; i--)
+                    {
+                        if (lines[i].Trim().Length > 0)
+                        {
+                            text += "\n\n最近记录：" + lines[i].Trim();
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { }
             string reportPath = SelfUpdateConfig.ReportPath(root);
             if (File.Exists(reportPath)) text += "\n\n详细记录：" + reportPath;
             MessageBox.Show(this, text, "小小桌宠 · 自我更新", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -406,11 +423,13 @@ namespace XiaoxiaoZhuochong
             string firstSummary = "";
             SelfUpdateCodeProposal accepted = null;
             string aiErr = "";
+            string failure = "";
             try
             {
                 if (!AiEngine.EnsureStarted(out aiErr))
                 {
                     Log("selfupdate proposal ai not ready " + aiErr);
+                    AppendSelfUpdateHistory(rootData, "代码提案跳过：本地模型没有启动");
                     return;
                 }
                 for (int attempt = 0; attempt < 3 && accepted == null; attempt++)
@@ -425,6 +444,7 @@ namespace XiaoxiaoZhuochong
                         if (prop == null || prop.Title.Length == 0 || prop.Code.Length == 0)
                         {
                             Log("selfupdate proposal none attempt=" + attempt);
+                            failure = "模型没有按格式给出代码";
                             break;
                         }
                         if (firstTitle.Length == 0)
@@ -436,6 +456,7 @@ namespace XiaoxiaoZhuochong
                         if (!SelfUpdateLogic.ValidateGeneratedCode(prop.Code, out reason))
                         {
                             Log("selfupdate proposal reject attempt=" + attempt + " " + reason);
+                            failure = "代码校验没通过：" + reason;
                             previousCode = prop.Code;
                             compileError = "代码校验没通过：" + reason;
                             continue;
@@ -453,11 +474,13 @@ namespace XiaoxiaoZhuochong
                         }
                         previousCode = prop.Code;
                         compileError = buildErr;
+                        failure = "编译没通过：" + buildErr;
                     }
                     catch (Exception aex)
                     {
                         Log("selfupdate proposal attempt fail " + aex.Message);
                         compileError = aex.Message;
+                        failure = "生成代码出错：" + aex.Message;
                     }
                 }
             }
@@ -470,7 +493,10 @@ namespace XiaoxiaoZhuochong
             if (accepted == null)
             {
                 cfg.Save(rootData);
-                AppendSelfUpdateHistory(rootData, "代码提案未通过编译或资料不适合，未改动程序");
+                string failNote = string.IsNullOrEmpty(failure)
+                    ? "代码提案未通过编译或资料不适合，未改动程序"
+                    : "代码提案未通过：" + SelfUpdateLogic.CleanOneLine(failure, 120) + "，未改动程序";
+                AppendSelfUpdateHistory(rootData, failNote);
                 return;
             }
 
@@ -511,7 +537,8 @@ namespace XiaoxiaoZhuochong
                     catch { }
                 }
                 string script = Path.Combine(AppDir, "src", "build_single.ps1");
-                ProcessStartInfo psi = new ProcessStartInfo("pwsh.exe",
+                string shell = ResolveBuildShell();
+                ProcessStartInfo psi = new ProcessStartInfo(shell,
                     "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -OutDir \"" + outDir + "\"");
                 psi.WorkingDirectory = AppDir;
                 psi.UseShellExecute = false;
@@ -544,9 +571,22 @@ namespace XiaoxiaoZhuochong
             }
             catch (Exception ex)
             {
-                error = ex.Message;
+                error = "无法启动编译脚本：" + ex.Message;
                 return false;
             }
+        }
+
+        // 不能假设机器装了 PowerShell 7：正常从桌面启动时 PATH 里通常只有系统自带的 Windows PowerShell。
+        private static string ResolveBuildShell()
+        {
+            try
+            {
+                string winPs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    @"WindowsPowerShell\v1.0\powershell.exe");
+                if (File.Exists(winPs)) return winPs;
+            }
+            catch { }
+            return "powershell.exe";
         }
 
         private static string TailText(string s, int max)
