@@ -395,15 +395,18 @@ namespace XiaoxiaoZhuochong
                 for (int i = 0; i < codeBlocks.Count && i < 8; i++)
                     if (!string.IsNullOrEmpty(codeBlocks[i])) sb.Append(codeBlocks[i]).Append("\n\n");
             }
-            sb.Append("必须原样提供这个类，类名、命名空间和三个方法签名都不能改：\n");
+            sb.Append("必须原样提供这个类，类名、命名空间和四个方法签名都不能改：\n");
             sb.Append("```csharp\nusing System;\nusing System.Text;\nusing System.Collections.Generic;\nusing System.Text.RegularExpressions;\n\nnamespace XiaoxiaoZhuochong\n{\n    internal static class SelfUpdateGenerated\n    {\n");
             sb.Append("        // 额外附在聊天提示词后面的规则，最多 180 字；不需要就返回空字符串\n");
             sb.Append("        public static string ExtraPrompt() { return \"\"; }\n");
             sb.Append("        // 用户在本地聊天输入特殊句子时直接给一句回复；平时返回空字符串\n");
             sb.Append("        public static string HandleCommand(string userText) { return \"\"; }\n");
-            sb.Append("        // 对模型生成的回复做最后微调；不需要改就原样返回 reply\n");
+            sb.Append("        // 对模型生成的回复做最后微调；不需要改就原样返回 reply。也可以在末尾加 [表情:开心] 让桌宠配表情包\n");
             sb.Append("        public static string TransformReply(string userText, string reply) { return reply; }\n");
+            sb.Append("        // 想给这句回复配一张表情包就返回名字：happy、love、shy、sad、angry、cheer、sleepy、curious、hug；不配就返回空字符串\n");
+            sb.Append("        public static string PickSticker(string userText, string reply) { return \"\"; }\n");
             sb.Append("    }\n}\n```\n");
+            sb.Append("聊天回复可以配内置表情包：PickSticker 返回上面的英文名，或者 TransformReply 在回复末尾加 [表情:开心]；不要自己编名字。\n");
             sb.Append("限制：只能用 System、System.Text、System.Collections.Generic、System.Text.RegularExpressions；不能用 System.IO、System.Net、System.Diagnostics、System.Reflection、System.Runtime.InteropServices、Process、Registry、Thread、Task、Environment.Exit、unsafe、DllImport；不要输出 using 以外的顶层语句。编译环境是 C# 5（旧 csc 4.0），不能用 $ 字符串插值、?.、nameof、元组、=> 表达式体和默认参数。回复保持 1~3 句、最多 80 字。\n");
             sb.Append("输出格式只要三行加一段代码，不要解释：\n标题：不超过 18 个字\n说明：不超过 70 个字，说清楚加了什么、对桌宠有什么用\n```csharp\n完整代码\n```\n");
             if (!string.IsNullOrEmpty(previousCode))
@@ -497,7 +500,8 @@ namespace XiaoxiaoZhuochong
             if (!Regex.IsMatch(s, @"class\s+SelfUpdateGenerated")) { reason = "缺少 SelfUpdateGenerated 类"; return false; }
             if (s.IndexOf("ExtraPrompt", StringComparison.Ordinal) < 0
                 || s.IndexOf("HandleCommand", StringComparison.Ordinal) < 0
-                || s.IndexOf("TransformReply", StringComparison.Ordinal) < 0)
+                || s.IndexOf("TransformReply", StringComparison.Ordinal) < 0
+                || s.IndexOf("PickSticker", StringComparison.Ordinal) < 0)
             { reason = "缺少必需的方法"; return false; }
             // 去掉注释和字符串再查危险调用，避免注释里写个名字就被误杀
             string scan = Regex.Replace(s, @"/\*[\s\S]*?\*/", " ");

@@ -25,9 +25,33 @@ namespace XiaoxiaoZhuochong
 {
     internal sealed partial class PetWindow
     {
+        private readonly Dictionary<string, BitmapImage> stickerCache = new Dictionary<string, BitmapImage>();
+        private string lastStickerName = "";
+
         private void Say(string text, double seconds)
         {
-            bubbleText.Text = text;
+            ShowBubble(text, null, seconds);
+        }
+
+        /// <summary>说话时顺带在气泡里配一张表情包；图片加载失败就退回纯文字。</summary>
+        private void SayWithSticker(string text, string sticker, double seconds)
+        {
+            string name = StickerLogic.NormalizeName(sticker);
+            if (name.Length > 0 && ShowBubble(text, name, seconds)) return;
+            ShowBubble(string.IsNullOrEmpty(text) ? "表情包跑丢了…" : text, null, seconds);
+        }
+
+        private bool ShowBubble(string text, string stickerName, double seconds)
+        {
+            BitmapImage img = null;
+            if (!string.IsNullOrEmpty(stickerName))
+            {
+                img = GetStickerImage(stickerName);
+                if (img == null) return false;
+                lastStickerName = stickerName;
+            }
+
+            ApplyBubbleContent(text, img);
             bubbleTarget = 1.0;
             bubbleHideAt = now.AddSeconds(seconds);
             lastLineAt = now;
@@ -40,6 +64,58 @@ namespace XiaoxiaoZhuochong
                 if (bubbleTail != null) bubbleTail.Opacity = bubbleAlpha;
             }
             PushFrameNow();
+            return true;
+        }
+
+        private void ApplyBubbleContent(string text, BitmapImage img)
+        {
+            string body = text ?? "";
+            bool hasText = body.Length > 0;
+            bubbleText.Text = body;
+            bubbleText.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
+            if (img != null)
+            {
+                bubbleSticker.Source = img;
+                bubbleSticker.Visibility = Visibility.Visible;
+                bubbleSticker.Width = hasText ? 76 : 96;
+                bubbleSticker.Height = hasText ? 76 : 96;
+                bubbleSticker.Margin = hasText ? new Thickness(0, 0, 8, 0) : new Thickness(0);
+                bubble.Padding = hasText ? new Thickness(14, 9, 14, 11) : new Thickness(6, 4, 6, 4);
+            }
+            else
+            {
+                bubbleSticker.Source = null;
+                bubbleSticker.Visibility = Visibility.Collapsed;
+                bubbleSticker.Margin = new Thickness(0);
+                bubble.Padding = new Thickness(14, 9, 14, 11);
+            }
+        }
+
+        private BitmapImage GetStickerImage(string name)
+        {
+            string n = StickerLogic.NormalizeName(name);
+            if (n.Length == 0) return null;
+            BitmapImage cached;
+            if (stickerCache.TryGetValue(n, out cached)) return cached;
+            try
+            {
+                byte[] data = ResourceBundle.ReadAllBytes(StickerLogic.ResourcePath(n));
+                if (data == null)
+                {
+                    string disk = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "stickers", n + ".png");
+                    if (File.Exists(disk)) data = File.ReadAllBytes(disk);
+                }
+                if (data == null) return null;
+                BitmapImage bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.StreamSource = new MemoryStream(data);
+                bmp.EndInit();
+                bmp.Freeze();
+                stickerCache[n] = bmp;
+                return bmp;
+            }
+            catch { return null; }
         }
 
         private void UpdateBubble()
@@ -51,7 +127,7 @@ namespace XiaoxiaoZhuochong
             }
             else if (state == St.Crying && now > bubbleHideAt)
             {
-                bubbleText.Text = "呜……摸摸我的头，好不好。";
+                ApplyBubbleContent("呜……摸摸我的头，好不好。", null);
                 bubbleHideAt = now.AddSeconds(5);
                 lastLineAt = now;
             }
@@ -91,7 +167,7 @@ namespace XiaoxiaoZhuochong
             {
                 onceStudyTip = false;
                 int total = (int)Math.Ceiling(studyLeft);
-                bubbleText.Text = "陪你看书 " + (total / 60).ToString("00") + ":" + (total % 60).ToString("00");
+                ApplyBubbleContent("陪你看书 " + (total / 60).ToString("00") + ":" + (total % 60).ToString("00"), null);
                 bubbleTarget = 0.95;
                 bubbleHideAt = now.AddSeconds(2.0);
             }

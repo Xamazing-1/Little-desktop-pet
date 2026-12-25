@@ -1071,6 +1071,7 @@ namespace XiaoxiaoZhuochong.Tests
                 + "        public static string ExtraPrompt() { return \"对方说累时别急着给建议\"; }\n"
                 + "        public static string HandleCommand(string userText) { return \"\"; }\n"
                 + "        public static string TransformReply(string userText, string reply) { return reply; }\n"
+                + "        public static string PickSticker(string userText, string reply) { return \"\"; }\n"
                 + "    }\n}\n```";
             SelfUpdateCodeProposal prop = SelfUpdateLogic.ParseCodeProposal(proposalRaw);
             Eq("提案标题解析", "多接一句关心", prop.Title);
@@ -1080,9 +1081,9 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("提案无内容", "", noneProp.Title);
             string reason;
             True("提案代码安全校验", SelfUpdateLogic.ValidateGeneratedCode(prop.Code, out reason), reason);
-            string badCode = "using System.IO;\nnamespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){File.Delete(\"x\");return \"\";} public static string TransformReply(string a,string b){return b;} } }";
+            string badCode = "using System.IO;\nnamespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){File.Delete(\"x\");return \"\";} public static string TransformReply(string a,string b){return b;} public static string PickSticker(string a,string b){return \"\";} } }";
             True("提案拦截文件调用", !SelfUpdateLogic.ValidateGeneratedCode(badCode, out reason) && reason.Contains("System.IO"), reason);
-            string dangerCode = "namespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){return \"\";} public static string TransformReply(string a,string b){System.Diagnostics.Process.Start(\"x\");return b;} } }";
+            string dangerCode = "namespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){return \"\";} public static string TransformReply(string a,string b){System.Diagnostics.Process.Start(\"x\");return b;} public static string PickSticker(string a,string b){return \"\";} } }";
             True("提案拦截进程调用", !SelfUpdateLogic.ValidateGeneratedCode(dangerCode, out reason), reason);
 
             string askQ = SelfUpdateLogic.BuildDouyinProposalQuestion("多接一句关心", "对方说累的时候多一句关心");
@@ -1098,7 +1099,7 @@ namespace XiaoxiaoZhuochong.Tests
             string codePrompt = SelfUpdateLogic.BuildCodeProposalPrompt(repos, new string[] { "【demo】\npublic class A {}" }, "old code", "error CS1002");
             True("提案提示包含源码", codePrompt.Contains("public class A"), null);
             True("提案提示包含编译错误", codePrompt.Contains("error CS1002"), null);
-            True("提案提示包含方法模板", codePrompt.Contains("TransformReply"), null);
+            True("提案提示包含方法模板", codePrompt.Contains("TransformReply") && codePrompt.Contains("PickSticker"), null);
 
             string pdir = Path.Combine(Path.GetTempPath(), "xiaoxiao_proposal_" + Guid.NewGuid().ToString("N").Substring(0, 6));
             try
@@ -1131,6 +1132,25 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("生成扩展默认提示", "", SelfUpdateGeneratedRuntime.ExtraPrompt());
             Eq("生成扩展默认命令", "", SelfUpdateGeneratedRuntime.HandleCommand("你好"));
             Eq("生成扩展默认回复", "原回复", SelfUpdateGeneratedRuntime.TransformReply("你好", "原回复"));
+            Eq("生成扩展默认表情", "", SelfUpdateGeneratedRuntime.PickSticker("你好", "原回复"));
+
+            Eq("表情包数量", 9, StickerLogic.ValidNames().Length);
+            Eq("表情包中文名映射", "happy", StickerLogic.NormalizeName("开心"));
+            Eq("表情包英文名映射", "hug", StickerLogic.NormalizeName("HUG"));
+            Eq("表情包资源路径", "stickers/shy.png", StickerLogic.ResourcePath("害羞"));
+            string stickerClean;
+            Eq("表情标签解析", "angry", StickerLogic.ExtractStickerTag("哼，不理你了。[表情：生气]", out stickerClean));
+            Eq("表情标签正文", "哼，不理你了。", stickerClean);
+            Eq("表情标签别名", "hug", StickerLogic.ExtractStickerTag("来抱抱[sticker:hug]", out stickerClean));
+            Eq("纯文字没有标签", "", StickerLogic.ExtractStickerTag("今天过得怎么样", out stickerClean));
+            True("表情指令识别", StickerLogic.IsStickerRequest("发个表情包") && StickerLogic.IsStickerRequest("来张你的表情包") && StickerLogic.IsStickerRequest("斗图吗"), null);
+            True("普通聊天不识别表情指令", !StickerLogic.IsStickerRequest("表情包是什么") && !StickerLogic.IsStickerRequest("今天好累"), null);
+            Eq("点名情绪选表情", "sad", StickerLogic.PickForRequest("发个委屈的表情包", "", new Random(1)));
+            string randomPick = StickerLogic.PickForRequest("发个表情包", "", new Random(2));
+            True("随机表情不重复上一张", randomPick.Length > 0 && randomPick != StickerLogic.PickForRequest("发个表情包", randomPick, new Random(3)), randomPick);
+            Eq("回复自动猜表情", "cheer", StickerLogic.GuessForReply("别难过，加油呀"));
+            Eq("普通回复不猜表情", "", StickerLogic.GuessForReply("今天吃了面条"));
+            True("提示词包含表情包", StickerLogic.BuildPromptHint().Contains("[表情:开心]") && StickerLogic.BuildPromptHint().Contains("抱抱"), null);
 
             True("从未学过要学", SelfUpdateLogic.NeedsRun(DateTime.MinValue, DateTime.Now, 30), null);
             True("29 分钟不学", !SelfUpdateLogic.NeedsRun(DateTime.Now.AddMinutes(-29), DateTime.Now, 30), null);

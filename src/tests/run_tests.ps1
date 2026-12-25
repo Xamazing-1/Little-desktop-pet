@@ -39,6 +39,7 @@ $files = @(
     (Join-Path $src "SelfUpdateProposal.cs"),
     (Join-Path $src "SelfUpdateGenerated.cs"),
     (Join-Path $src "SelfUpdateGeneratedRuntime.cs"),
+    (Join-Path $src "StickerLogic.cs"),
     (Join-Path $src "SocialPingLogic.cs"),
     (Join-Path $src "FarmLogic.cs"),
     (Join-Path $src "VideoLogic.cs"),

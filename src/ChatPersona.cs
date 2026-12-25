@@ -966,6 +966,7 @@ namespace XiaoxiaoZhuochong
                     forgotShown++;
                 }
             }
+            sb.Append(StickerLogic.BuildPromptHint());
             if (!string.IsNullOrEmpty(SelfUpdatePrompt))
             {
                 sb.Append(SelfUpdatePrompt);

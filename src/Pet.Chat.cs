@@ -268,6 +268,25 @@ namespace XiaoxiaoZhuochong
                 return;
             }
 
+            // 本地聊天里要表情包：直接从内置表情里挑一张发出来，不用等模型。
+            if (StickerLogic.IsStickerRequest(text))
+            {
+                string pick = StickerLogic.PickForRequest(text, lastStickerName, rnd);
+                string caption = "（发了张" + StickerLogic.LabelOf(pick) + "的表情包）";
+                chatHistory.Add(new ChatTurn("user", text));
+                AppendHistory(chatHistory[chatHistory.Count - 1]);
+                chatHistory.Add(new ChatTurn("assistant", caption));
+                AppendHistory(chatHistory[chatHistory.Count - 1]);
+                RewriteHistory();
+                profile.TurnsSinceMemory++;
+                profile.TurnsSincePersona++;
+                SaveProfile();
+                SayWithSticker("", pick, 9.0);
+                chatHint.Visibility = Visibility.Visible;
+                try { chatInput.Focus(); Keyboard.Focus(chatInput); } catch { }
+                return;
+            }
+
             // 自我更新编译进来的小功能：命中特殊句子就直接回，不占用本地模型。
             string featureReply = SelfUpdateGeneratedRuntime.HandleCommand(text);
             if (featureReply.Length > 0)
@@ -439,24 +458,31 @@ namespace XiaoxiaoZhuochong
                 // 气泡最多约 5 行（320 宽 / 15 号字），72 字以内最稳（4 行）
                 string shown = ChatLogic.Shorten(done, 72);
                 shown = ChatPersona.GuardReply(shown, profile);
-                if (shown.Length == 0) { FinishChat("（这次没想出什么…）", false); return; }
+                // 先把表情标记摘出来，别让后面的自检把它当格式问题改掉。
+                string preClean;
+                string preSticker = StickerLogic.ExtractStickerTag(shown, out preClean);
+                if (preSticker.Length > 0) shown = preClean;
+                if (shown.Length == 0 && preSticker.Length == 0) { FinishChat("（这次没想出什么…）", false); return; }
 
                 // 第二道工序：让模型按“她本人 + 真人说话”再审一遍。
                 // 合格保留，不合格只取改写后的最终消息；自检失败也不会吞掉回复。
-                try
+                if (shown.Length > 0)
                 {
-                    PostChat(delegate { Say("（我再顺一下话…）", 20.0); });
-                    string scene = "主对话：她正在和「"
-                        + ChatPersona.SafeUserName(profile == null ? "" : profile.UserName)
-                        + "」面对面说话；这是她自己的桌宠气泡，不是客服窗口。";
-                    ChatSelfCheckResult selfCheck = ChatSelfCheck.Review(shown, user, profile, scene,
-                        learnedContext, 72);
-                    if ((selfCheck.Checked || selfCheck.Changed) && !string.IsNullOrEmpty(selfCheck.Text)) shown = selfCheck.Text;
-                    Log("selfcheck main changed=" + selfCheck.Changed + " note=" + selfCheck.Note);
-                }
-                catch (Exception sex)
-                {
-                    Log("selfcheck main fail " + sex.Message);
+                    try
+                    {
+                        PostChat(delegate { Say("（我再顺一下话…）", 20.0); });
+                        string scene = "主对话：她正在和「"
+                            + ChatPersona.SafeUserName(profile == null ? "" : profile.UserName)
+                            + "」面对面说话；这是她自己的桌宠气泡，不是客服窗口。";
+                        ChatSelfCheckResult selfCheck = ChatSelfCheck.Review(shown, user, profile, scene,
+                            learnedContext, 72);
+                        if ((selfCheck.Checked || selfCheck.Changed) && !string.IsNullOrEmpty(selfCheck.Text)) shown = selfCheck.Text;
+                        Log("selfcheck main changed=" + selfCheck.Changed + " note=" + selfCheck.Note);
+                    }
+                    catch (Exception sex)
+                    {
+                        Log("selfcheck main fail " + sex.Message);
+                    }
                 }
 
                 // 自我更新生成的小优化：只做最后一步微调，出错就保留原回复。
@@ -471,13 +497,28 @@ namespace XiaoxiaoZhuochong
                 {
                     if (shown.Length == 0) shown = askQuestion;
                     SetPendingQuestion(askQuestion, user);
-                    Log("ask model question=" + askQuestion);
+                    Log("ask question=" + askQuestion);
                 }
 
-                chatHistory.Add(new ChatTurn("assistant", shown));
+                // 表情包：优先用回复里的 [表情:开心] 标记，其次问自更新生成的扩展，最后看回复里有没有很明显的情绪。
+                string cleanShown;
+                string sticker = StickerLogic.ExtractStickerTag(shown, out cleanShown);
+                if (sticker.Length > 0) shown = cleanShown;
+                else sticker = preSticker;
+                if (sticker.Length == 0 && askQuestion.Length == 0 && !marked)
+                {
+                    sticker = SelfUpdateGeneratedRuntime.PickSticker(user, shown);
+                    if (sticker.Length == 0) sticker = StickerLogic.GuessForReply(shown);
+                }
+                string historyShown = shown.Length > 0
+                    ? shown
+                    : (sticker.Length > 0 ? "（发了张" + StickerLogic.LabelOf(sticker) + "的表情包）" : "");
+                if (historyShown.Length == 0) historyShown = "（这次没想出什么…）";
+
+                chatHistory.Add(new ChatTurn("assistant", historyShown));
                 AppendHistory(chatHistory[chatHistory.Count - 1]);
                 RewriteHistory();
-                FinishChat(shown, true);
+                FinishChat(shown, sticker, true);
                 MaybeStartMemory();
                 MaybeStartPersonaGrowth();
             }
@@ -513,9 +554,15 @@ namespace XiaoxiaoZhuochong
         /// <summary>把回答顶到头顶气泡，并把输入框还给她。</summary>
         private void FinishChat(string text, bool remember)
         {
+            FinishChat(text, "", remember);
+        }
+
+        private void FinishChat(string text, string sticker, bool remember)
+        {
             PostChat(delegate
             {
-                Say(ChatLogic.Shorten(text, 72), 12.0);
+                if (!string.IsNullOrEmpty(sticker)) SayWithSticker(ChatLogic.Shorten(text, 72), sticker, 13.0);
+                else Say(ChatLogic.Shorten(text, 72), 12.0);
                 chatBusy = false;
                 chatInput.IsEnabled = true;
                 chatHint.Visibility = chatInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;

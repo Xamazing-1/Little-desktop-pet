@@ -54,7 +54,21 @@ namespace XiaoxiaoZhuochong
             bubble.MaxWidth = 320;
             bubble.Opacity = 0;
 
-            StackPanel textStack = new StackPanel();
+            StackPanel bubbleOuter = new StackPanel();
+            StackPanel bubbleRow = new StackPanel();
+            bubbleRow.Orientation = Orientation.Horizontal;
+            bubbleRow.HorizontalAlignment = HorizontalAlignment.Center;
+
+            bubbleSticker = new Image();
+            bubbleSticker.Width = 76;
+            bubbleSticker.Height = 76;
+            bubbleSticker.Stretch = Stretch.Uniform;
+            bubbleSticker.VerticalAlignment = VerticalAlignment.Center;
+            bubbleSticker.Margin = new Thickness(0, 0, 8, 0);
+            bubbleSticker.Visibility = Visibility.Collapsed;
+            RenderOptions.SetBitmapScalingMode(bubbleSticker, BitmapScalingMode.HighQuality);
+            bubbleRow.Children.Add(bubbleSticker);
+
             bubbleText = new TextBlock();
             bubbleText.TextWrapping = TextWrapping.Wrap;
             bubbleText.FontFamily = CuteFont;
@@ -62,7 +76,9 @@ namespace XiaoxiaoZhuochong
             bubbleText.LineHeight = 23;
             bubbleText.Foreground = new SolidColorBrush(Color.FromRgb(74, 64, 50));
             bubbleText.TextAlignment = TextAlignment.Left;
-            textStack.Children.Add(bubbleText);
+            bubbleText.VerticalAlignment = VerticalAlignment.Center;
+            bubbleRow.Children.Add(bubbleText);
+            bubbleOuter.Children.Add(bubbleRow);
 
             hugButton = new Border();
             hugButton.CornerRadius = new CornerRadius(11);
@@ -81,9 +97,9 @@ namespace XiaoxiaoZhuochong
             hugText.Foreground = new SolidColorBrush(Color.FromRgb(176, 78, 100));
             hugButton.Child = hugText;
             hugButton.MouseLeftButtonUp += delegate { DoHug(); };
-            textStack.Children.Add(hugButton);
+            bubbleOuter.Children.Add(hugButton);
 
-            bubble.Child = textStack;
+            bubble.Child = bubbleOuter;
             bubbleStack.Children.Add(bubble);
 
             // 气泡小尖角

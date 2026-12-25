@@ -113,6 +113,7 @@ namespace XiaoxiaoZhuochong
         private Grid bubbleHost;
         private Border bubble;
         private TextBlock bubbleText;
+        private Image bubbleSticker;
         private Border hugButton;
         private System.Windows.Shapes.Polygon bubbleTail;
         private Grid charHost;
