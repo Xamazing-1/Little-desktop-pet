@@ -28,6 +28,11 @@ namespace XiaoxiaoZhuochong
         private void Poke()
         {
             if (IsSitState()) return;      // 坐着的时候不蹦不叫，只管陪坐
+            if (selfStudyActive)
+            {
+                Say("等我把这一页看完嘛。", 2.6);
+                return;
+            }
             if (state == St.Crying || state == St.AskHug)
             {
                 Say(Lines.Pick(rnd, Lines.Soothe), 3.2);
@@ -166,6 +171,12 @@ namespace XiaoxiaoZhuochong
             if (IsSitState()) return;
             if (now < pinchCooldown) return;
             if (state == St.Crying || state == St.AskHug) return;
+            if (selfStudyActive)
+            {
+                Say("别捏，我在看书呢。", 2.6);
+                SpawnMark("✕", 1);
+                return;
+            }
             pinchCooldown = now.AddSeconds(1.0);
             pinchCount++;
             lastPinch = now;
@@ -183,6 +194,11 @@ namespace XiaoxiaoZhuochong
         {
             if (IsSitState()) return;
             if (state == St.Hug) return;
+            if (selfStudyActive)
+            {
+                Say("等我看完这页再抱。", 2.8);
+                return;
+            }
             if (AffTier() == 0)
             {
                 Say("才、才不给你抱。", 3.0);
@@ -206,6 +222,13 @@ namespace XiaoxiaoZhuochong
             if (IsSitState()) return false;
             if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return false;
             if (state == St.Crying) return false;               // 哭的时候得先抱一抱
+            if (selfStudyActive)
+            {
+                AddAffection(5.0);
+                SpawnCloudRing(12, 0.8);
+                Say("轻一点，我正看到这儿呢。", 2.8);
+                return true;
+            }
             AddAffection(5.0);                                  // 摸一次头 +5
             SpawnCloudRing(12, 0.8);                            // 被摸时身边浮起一圈云泡
             if (studyWaitingPet)
@@ -227,6 +250,11 @@ namespace XiaoxiaoZhuochong
             if (state == St.Crying || state == St.AskHug)
             {
                 Say(Lines.Pick(rnd, Lines.NoFeed), 3.5);
+                return;
+            }
+            if (selfStudyActive)
+            {
+                Say("等我看完这页再吃。", 2.8);
                 return;
             }
             // 顺序很关键：先判断"她到底吃不吃"，确认要吃才允许暂停看书计时。
@@ -267,6 +295,11 @@ namespace XiaoxiaoZhuochong
         {
             if (IsSitState()) return;
             if (state == St.FeedBase || state == St.FeedReady || state == St.Chew) return;
+            if (selfStudyActive)
+            {
+                Say("已经在看书啦。", 2.4);
+                return;
+            }
             if (AffTier() == 0)
             {
                 Say("不看书。今天不看书。", 3.0);
@@ -292,9 +325,62 @@ namespace XiaoxiaoZhuochong
         private void StopStudy()
         {
             if (state != St.Study) return;
+            if (selfStudyActive)
+            {
+                Say("这页还没看完呢。", 2.4);
+                return;
+            }
             studyWaitingPet = true;
             SetState(St.Idle, 0);
             Say("好，休息一下。", 3.0);
+        }
+
+        // 自学习开始：切到已有的看书姿态；不设时长、不占互动看书的计时和进度条。
+        private void StartSelfStudy()
+        {
+            if (selfStudyActive) return;
+            now = DateTime.Now;
+            selfStudyActive = true;
+            if (state == St.Study)
+            {
+                selfStudyKeepManual = true;
+                lastTouch = now;
+                Log("selfupdate study keep");
+                return;
+            }
+            selfStudyKeepManual = false;
+            studyPaused = false;
+            studyWaitingPet = false;
+            onceStudyTip = false;
+            pinchCount = 0;
+            lastTouch = now;
+            SetState(St.Study, 0);
+            SetImage("study");
+            if (hugButton != null) hugButton.Visibility = Visibility.Collapsed;
+            SpawnMark("✎", 1);
+            Log("selfupdate study begin");
+        }
+
+        // 自学习完成或中断：恢复常态，顺手把自动走路/抱狐狸往后排，别刚抬头就冲出去。
+        private void EndSelfStudy()
+        {
+            if (!selfStudyActive) return;
+            now = DateTime.Now;
+            selfStudyActive = false;
+            bool keepManual = selfStudyKeepManual;
+            selfStudyKeepManual = false;
+            if (!keepManual && state == St.Study)
+            {
+                SetState(St.Idle, 0);
+                ScheduleWalk(35, 75);
+                ScheduleToy(120, 220);
+                nextChatter = now.AddSeconds(20 + rnd.NextDouble() * 20);
+                Log("selfupdate study end");
+            }
+            else
+            {
+                Log("selfupdate study end state=" + state + " keep=" + keepManual);
+            }
         }
 
         private void FinishStudy()
@@ -353,7 +439,7 @@ namespace XiaoxiaoZhuochong
 
         private void UpdateProgress()
         {
-            if (state == St.Study && !studyPaused)
+            if (state == St.Study && !selfStudyActive && !studyPaused)
             {
                 studyLeft -= dt;
                 if (studyLeft <= 0)

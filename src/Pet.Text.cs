@@ -163,7 +163,7 @@ namespace XiaoxiaoZhuochong
             else if (state == St.AskHug) hugButton.Visibility = Visibility.Visible;
 
             // 读书时的计时气泡（改成头顶的时间条了，这里只在开始/暂停时提示一次）
-            if (state == St.Study && !studyPaused && onceStudyTip)
+            if (state == St.Study && !selfStudyActive && !studyPaused && onceStudyTip)
             {
                 onceStudyTip = false;
                 int total = (int)Math.Ceiling(studyLeft);
@@ -176,6 +176,7 @@ namespace XiaoxiaoZhuochong
         /// <summary>偶尔从 active 长期记忆里挑一条，主动提一个具体的小要求；不打断吃饭、学习和对话。</summary>
         private bool TrySayMemoryRequest(bool force)
         {
+            if (selfStudyActive) return false;
             if (!force && now < nextMemoryRequest) return false;
             if (force)
             {
@@ -218,6 +219,11 @@ namespace XiaoxiaoZhuochong
 
         private void SayMemoryRequestNow()
         {
+            if (selfStudyActive)
+            {
+                Say("等我看完这一页嘛。", 2.6);
+                return;
+            }
             if (TrySayMemoryRequest(true)) return;
             Say("我还没记住什么能提要求的事，多陪我说说话吧。", 6.0);
         }
@@ -227,6 +233,12 @@ namespace XiaoxiaoZhuochong
             if (!cfg.Chatter) return;
             if (IsChatOpen()) return;   // 正在对话就专注听，不自己插话
             if (autoDouyinBusy) return;  // 自己刷视频时不抢着说气泡台词
+            if (selfStudyActive)
+            {
+                // 自学习看书时安静一点，不冒日常台词打断；学完再过半分钟才排下一句
+                nextChatter = now.AddSeconds(25 + rnd.NextDouble() * 20);
+                return;
+            }
             if (now < nextChatter) return;
             double interval = cfg.ChatterInterval * (0.78 + rnd.NextDouble() * 0.5) * AffChatterScale() * 1.9;
             nextChatter = now.AddSeconds(Math.Max(35.0, interval));

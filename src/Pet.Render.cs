@@ -288,6 +288,7 @@ namespace XiaoxiaoZhuochong
                 case St.Chew:
                     return ((int)(now - stateStart).TotalMilliseconds / 340) % 2 == 0 ? "feeding_chew" : "feeding_base";
                 case St.Study:
+                    if (selfStudyActive) return "study";
                     return studyLeft < studyTotal * 0.35 ? "study_tired" : "study";
                 case St.Toy:
                     {

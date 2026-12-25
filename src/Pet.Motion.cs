@@ -103,6 +103,11 @@ namespace XiaoxiaoZhuochong
         private void StartToy2()
         {
             if (dragging || IsSitState()) return;
+            if (selfStudyActive)
+            {
+                Say("等我看完这页嘛。", 2.4);
+                return;
+            }
             ReadyThen(ToyFrames, "我这就去抱小狐狸…", delegate
             {
                 BeginToy();
@@ -131,6 +136,11 @@ namespace XiaoxiaoZhuochong
         {
             if (dragging) return;
             if (IsSitState()) return;
+            if (selfStudyActive)
+            {
+                Say("等我看完这页再坐。", 2.6);
+                return;
+            }
             if (state == St.Study) StopStudy();
             // 走路、抱狐狸、摸头这类可以立刻打断的动作，先收回站立再坐；
             // 吃饭/嚼东西有碗和计时，等它吃完这口再坐。

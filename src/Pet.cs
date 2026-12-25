@@ -247,6 +247,8 @@ private double hungerBase = 22.0;
         private bool studyPaused;
         private bool studyWaitingPet;
         private bool onceStudyTip;
+        private bool selfStudyActive;        // 自学习期间临时看书：不跑倒计时、不显示时间条，学习结束自动回常态
+        private bool selfStudyKeepManual;    // 开始自学习时她本来就在自己看书：学完不打断原来的计时
 
         // 吃饭
         private int chewLeft;
@@ -872,7 +874,7 @@ private double hungerBase = 22.0;
         private void UpdateStudyBar()
         {
             if (studyBar == null) return;
-            bool show = state == St.Study && IsVisible;
+            bool show = state == St.Study && !selfStudyActive && IsVisible;
             if (show)
             {
                 // 暂停时的配色只在切换那一刻换，别每帧 new 一个渐变刷

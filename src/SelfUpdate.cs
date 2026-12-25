@@ -79,13 +79,16 @@ namespace XiaoxiaoZhuochong
 
             bool manual = selfUpdateManual;
             selfUpdateManual = false;
-            if (!manual && chatBusy)
+            if (!manual && (chatBusy || dragging
+                || state == St.FeedBase || state == St.FeedReady || state == St.Chew))
             {
                 nextSelfUpdateAt = now.AddMinutes(1);
                 return;
             }
             if (Interlocked.CompareExchange(ref selfUpdateBusy, 1, 0) != 0) return;
             nextSelfUpdateAt = now.AddMinutes(SelfUpdateLogic.IntervalMinutes);
+            try { StartSelfStudy(); }
+            catch (Exception ex) { Log("selfupdate study begin fail " + ex.Message); }
             Thread t = new Thread(delegate () { SelfUpdateWorker(); });
             t.IsBackground = true;
             t.Name = "pet-self-update";
@@ -313,6 +316,8 @@ namespace XiaoxiaoZhuochong
             }
             finally
             {
+                try { Dispatcher.BeginInvoke(new Action(delegate { EndSelfStudy(); })); }
+                catch { }
                 Interlocked.Exchange(ref selfUpdateBusy, 0);
             }
         }
