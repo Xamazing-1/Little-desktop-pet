@@ -29,6 +29,9 @@ namespace XiaoxiaoZhuochong
             public DateTime HourStart = DateTime.MinValue;
             public int SendsThisHour;
             public bool Pending;
+            public string LastSticker = "";
+            public DateTime LastStickerAt = DateTime.MinValue;
+            public int TurnsSinceSticker = 99;
         }
 
         private Window douyinMonitorWin;
@@ -318,6 +321,38 @@ namespace XiaoxiaoZhuochong
                 Log("douyin text retry send ok=" + ok);
                 forceTextRetry = false;
             }
+            try
+            {
+                string stickerFlag = Path.Combine(AppDir, "sticker_retry.flag");
+                if (File.Exists(stickerFlag))
+                {
+                    string raw = File.ReadAllText(stickerFlag, Encoding.UTF8).Trim();
+                    File.Delete(stickerFlag);
+                    int sep = raw.IndexOf('|');
+                    if (sep > 0)
+                    {
+                        string sc = raw.Substring(0, sep).Trim();
+                        string sn = raw.Substring(sep + 1).Trim();
+                        if (sc.Length > 0 && sn.Length > 0 && DouyinCfg.IsAllowed(sc))
+                        {
+                            bool opened = await DouyinMonitorPickConversationAsync(sc);
+                            if (opened) await Task.Delay(1600);
+                            bool ok = opened && await DouyinMonitorSendStickerAsync(sc, sn);
+                            Log("douyin sticker retry send ok=" + ok + " contact=" + sc + " sticker=" + sn);
+                            if (ok)
+                            {
+                                DouyinAutoState st = StateOf(sc);
+                                st.LastSticker = StickerLogic.NormalizeName(sn);
+                                st.LastStickerAt = DateTime.Now;
+                                st.TurnsSinceSticker = 0;
+                                st.Preview = "[图片]";
+                                DouyinHistoryAppend(sc, true, "（发了张" + StickerLogic.LabelOf(st.LastSticker) + "的表情包）", DateTime.Now);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
 
             if (!douyinMonitorPrimed)
             {
@@ -478,6 +513,14 @@ namespace XiaoxiaoZhuochong
             }
             await Task.Delay(1600);
 
+            string latestDomId = await DouyinMonitorLatestMessageIdAsync();
+            if (DouyinIsRecentOwnSticker(latestDomId))
+            {
+                st.Pending = false;
+                Log("douyin ignore own sticker message " + contact + " id=" + ChatLogic.Shorten(latestDomId, 24));
+                return false;
+            }
+
             string msgRaw = await DouyinMonitorEvalB64Async(DouyinMonitorMessagesJs);
             List<DouyinTextMessage> msgs = ParseDouyinMessages(msgRaw);
             if (msgs.Count == 0) return false;
@@ -585,6 +628,9 @@ namespace XiaoxiaoZhuochong
                 mineContext = mineContext.Replace("对方刚分享", "刚刚看了").Replace("对方发来", "刚刚看了");
                 string ownReply = await DouyinBuildVideoReplyAsync(contact, incomingMine, mineContext);
                 if (string.IsNullOrEmpty(ownReply)) ownReply = "这个视频我看了，挺有意思～";
+                StickerLogic.DouyinStickerPlan ownSticker = DouyinPlanStickerReply(contact, incomingMine, ownReply, st);
+                ownReply = ownSticker.CleanReply;
+                if (string.IsNullOrEmpty(ownReply)) ownReply = "这个视频我看了，挺有意思～";
                 bool attemptedOwn = cfgNow.AutoReply && cfgNow.AutoSend
                     && DateTime.Now >= st.CooldownUntil && st.SendsThisHour < 12;
                 bool sentOwn = false;
@@ -598,6 +644,12 @@ namespace XiaoxiaoZhuochong
                         DouyinPersonaTurn(contact);
                         st.CooldownUntil = DateTime.Now.AddSeconds(15);
                         st.SendsThisHour++;
+                        if (ownSticker.Sticker.Length > 0)
+                        {
+                            bool ownStickerSent = await DouyinSendStickerPlanAsync(contact, st, ownSticker);
+                            if (!ownStickerSent) st.TurnsSinceSticker++;
+                        }
+                        else st.TurnsSinceSticker++;
                     }
                 }
                 if (attemptedOwn && !sentOwn)
@@ -709,13 +761,53 @@ namespace XiaoxiaoZhuochong
                 return false;
             }
 
+            // 对方明确要表情包时直接发一张，不用先绕一圈模型。
+            if (StickerLogic.IsStickerRequest(incomingForHistory))
+            {
+                string pick = StickerLogic.PickForRequest(incomingForHistory, st.LastSticker, douyinRandom);
+                bool stickerSent = await DouyinMonitorSendStickerAsync(contact, pick);
+                if (stickerSent)
+                {
+                    st.LastIncoming = dedupe;
+                    st.Pending = false;
+                    st.CooldownUntil = DateTime.Now.AddSeconds(15);
+                    st.SendsThisHour++;
+                    st.Preview = "[图片]";
+                    st.LastSticker = pick;
+                    st.LastStickerAt = DateTime.Now;
+                    st.TurnsSinceSticker = 0;
+                    DouyinHistoryAppend(contact, true, "（发了张" + StickerLogic.LabelOf(pick) + "的表情包）", DateTime.Now);
+                    DouyinPersonaTurn(contact);
+                    Log("douyin sticker request sent " + contact + " " + pick);
+                }
+                else
+                {
+                    st.LastIncoming = dedupe;
+                    st.Pending = false;
+                    st.CooldownUntil = DateTime.Now.AddSeconds(30);
+                }
+                return stickerSent;
+            }
+
             string reply = vr != null
                 ? await DouyinBuildVideoReplyAsync(contact, incomingForHistory,
                     videoContext.Length > 0 ? videoContext : incomingForHistory)
                 : await DouyinBuildAutoReplyAsync(contact, incomingForHistory);
-            Log("douyin auto reply " + contact + " << " + incomingForHistory + " >> " + reply);
+            StickerLogic.DouyinStickerPlan stickerPlan = DouyinPlanStickerReply(contact, incomingForHistory, reply, st);
+            reply = stickerPlan.CleanReply;
+            bool stickerOnly = string.IsNullOrEmpty(reply) && stickerPlan.Sticker.Length > 0;
+            if (string.IsNullOrEmpty(reply) && !stickerOnly) reply = DouyinFallbackReply(incomingForHistory);
+            Log("douyin auto reply " + contact + " << " + incomingForHistory + " >> " + reply + " sticker=" + (stickerPlan.Sticker ?? ""));
 
-            bool sent = await DouyinMonitorSendAsync(reply);
+            bool sent;
+            if (stickerOnly)
+            {
+                sent = await DouyinSendStickerPlanAsync(contact, st, stickerPlan);
+            }
+            else
+            {
+                sent = await DouyinMonitorSendAsync(reply);
+            }
 
             if (sent)
             {
@@ -723,14 +815,31 @@ namespace XiaoxiaoZhuochong
                 st.Pending = false;
                 st.CooldownUntil = DateTime.Now.AddSeconds(15);
                 st.SendsThisHour++;
-                st.Preview = reply;
-                DouyinHistoryAppend(contact, true, reply, DateTime.Now);
-                DouyinPersonaTurn(contact);
+                if (stickerOnly)
+                {
+                    st.Preview = "[图片]";
+                    DouyinPersonaTurn(contact);
+                }
+                else
+                {
+                    st.Preview = reply;
+                    DouyinHistoryAppend(contact, true, reply, DateTime.Now);
+                    DouyinPersonaTurn(contact);
+                }
                 if (videoMemory.Length > 0)
                     DouyinContactMemoryAppend(contact, new string[] { videoMemory },
                         DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
                 DouyinMaybeExtractContactMemory(contact);
                 if (videoCleanupId.Length > 0) DouyinDeleteVideoFiles(videoCleanupId);
+                if (!stickerOnly)
+                {
+                    if (stickerPlan.Sticker.Length > 0)
+                    {
+                        bool stickerSent = await DouyinSendStickerPlanAsync(contact, st, stickerPlan);
+                        if (!stickerSent) st.TurnsSinceSticker++;
+                    }
+                    else st.TurnsSinceSticker++;
+                }
             }
             else if (vr != null)
             {
@@ -934,7 +1043,10 @@ namespace XiaoxiaoZhuochong
 
             string reply = await DouyinBuildImageReplyAsync(contact, incomingForHistory, r);
             if (string.IsNullOrEmpty(reply)) reply = ImageLogic.Fallback(r, incoming);
-            Log("douyin image reply " + contact + " << " + incomingForHistory + " >> " + reply);
+            StickerLogic.DouyinStickerPlan imgSticker = DouyinPlanStickerReply(contact, incomingForHistory, reply, st);
+            reply = imgSticker.CleanReply;
+            if (string.IsNullOrEmpty(reply)) reply = ImageLogic.Fallback(r, incoming);
+            Log("douyin image reply " + contact + " << " + incomingForHistory + " >> " + reply + " sticker=" + (imgSticker.Sticker ?? ""));
             bool sent = await DouyinMonitorSendAsync(reply);
             if (sent)
             {
@@ -949,6 +1061,12 @@ namespace XiaoxiaoZhuochong
                     "看过对方发的" + r.Kind + "：" + ChatLogic.Shorten(r.Context, 80)
                 }, DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
                 DouyinMaybeExtractContactMemory(contact);
+                if (imgSticker.Sticker.Length > 0)
+                {
+                    bool imgStickerSent = await DouyinSendStickerPlanAsync(contact, st, imgSticker);
+                    if (!imgStickerSent) st.TurnsSinceSticker++;
+                }
+                else st.TurnsSinceSticker++;
             }
             else
             {
@@ -1641,6 +1759,242 @@ namespace XiaoxiaoZhuochong
                 DouyinPersonaTurn(contact);
             }
             return sent;
+        }
+
+        private static string DouyinCdpJsonString(string s)
+        {
+            StringBuilder b = new StringBuilder("\"");
+            if (s != null)
+            {
+                for (int i = 0; i < s.Length; i++)
+                {
+                    char c = s[i];
+                    if (c == '\\') b.Append("\\\\");
+                    else if (c == '"') b.Append("\\\"");
+                    else if (c == '\r') b.Append("\\r");
+                    else if (c == '\n') b.Append("\\n");
+                    else if (c == '\t') b.Append("\\t");
+                    else if (c < ' ') b.Append("\\u").Append(((int)c).ToString("x4"));
+                    else b.Append(c);
+                }
+            }
+            b.Append("\"");
+            return b.ToString();
+        }
+
+        private StickerLogic.DouyinStickerPlan DouyinPlanStickerReply(string contact, string incoming, string reply, DouyinAutoState st)
+        {
+            string generated = "";
+            try
+            {
+                if (!string.IsNullOrEmpty(reply))
+                    generated = SelfUpdateGeneratedRuntime.PickDouyinSticker(contact, incoming ?? "", reply);
+            }
+            catch { }
+            int turns = st != null ? st.TurnsSinceSticker : 99;
+            double seconds = st == null || st.LastStickerAt == DateTime.MinValue
+                ? 999999.0
+                : (DateTime.Now - st.LastStickerAt).TotalSeconds;
+            double roll = douyinRandom.NextDouble();
+            return StickerLogic.PlanDouyinReply(incoming ?? "", reply ?? "", st != null ? st.LastSticker : "",
+                turns, seconds, roll, generated, douyinRandom);
+        }
+
+        private async Task<bool> DouyinSendStickerPlanAsync(string contact, DouyinAutoState st, StickerLogic.DouyinStickerPlan plan)
+        {
+            if (plan == null || string.IsNullOrEmpty(plan.Sticker)) return false;
+            bool ok = await DouyinMonitorSendStickerAsync(contact, plan.Sticker);
+            if (ok && st != null)
+            {
+                st.LastSticker = plan.Sticker;
+                st.LastStickerAt = DateTime.Now;
+                st.TurnsSinceSticker = 0;
+            }
+            if (ok)
+            {
+                DouyinHistoryAppend(contact, true, "（发了张" + StickerLogic.LabelOf(plan.Sticker) + "的表情包）", DateTime.Now);
+                Log("douyin sticker sent " + contact + " " + plan.Sticker + " proactive=" + plan.Proactive);
+            }
+            else Log("douyin sticker send failed " + contact + " " + plan.Sticker);
+            return ok;
+        }
+
+        private string DouyinStickerFile(string stickerName)
+        {
+            try
+            {
+                string n = StickerLogic.NormalizeName(stickerName);
+                if (n.Length == 0) return "";
+                string dir = Path.Combine(AppDir, "data", "douyin_stickers");
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, n + ".png");
+                byte[] data = ResourceBundle.ReadAllBytes(StickerLogic.ResourcePath(n));
+                if (data != null && data.Length > 0)
+                {
+                    if (!File.Exists(path) || new FileInfo(path).Length != data.Length)
+                        File.WriteAllBytes(path, data);
+                }
+                else
+                {
+                    string disk = Path.Combine(AppDir, "assets", "stickers", n + ".png");
+                    if (File.Exists(disk) && !File.Exists(path)) File.Copy(disk, path, true);
+                }
+                return File.Exists(path) ? path : "";
+            }
+            catch (Exception ex)
+            {
+                Log("douyin sticker file fail " + ex.Message);
+                return "";
+            }
+        }
+
+        private static string DouyinOwnStickerFilePath()
+        {
+            return Path.Combine(AppDir, "data", "douyin_own_stickers.txt");
+        }
+
+        private void DouyinRememberOwnSticker(string msgId)
+        {
+            if (string.IsNullOrEmpty(msgId)) return;
+            try
+            {
+                string path = DouyinOwnStickerFilePath();
+                string dir = Path.GetDirectoryName(path);
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                DateTime now = DateTime.Now;
+                List<string> lines = new List<string>();
+                if (File.Exists(path))
+                {
+                    string[] old = File.ReadAllLines(path);
+                    for (int i = 0; i < old.Length; i++)
+                    {
+                        int sep = old[i].IndexOf('|');
+                        long ticks;
+                        if (sep <= 0 || !long.TryParse(old[i].Substring(0, sep), out ticks)) continue;
+                        if ((now - new DateTime(ticks)).TotalHours > 12) continue;
+                        lines.Add(old[i]);
+                    }
+                }
+                lines.Add(now.Ticks.ToString() + "|" + msgId.Replace("|", ""));
+                if (lines.Count > 30) lines.RemoveRange(0, lines.Count - 30);
+                File.WriteAllLines(path, lines.ToArray(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private bool DouyinIsRecentOwnSticker(string msgId)
+        {
+            if (string.IsNullOrEmpty(msgId)) return false;
+            try
+            {
+                string path = DouyinOwnStickerFilePath();
+                if (!File.Exists(path)) return false;
+                string[] lines = File.ReadAllLines(path);
+                DateTime now = DateTime.Now;
+                for (int i = lines.Length - 1; i >= 0; i--)
+                {
+                    int sep = lines[i].IndexOf('|');
+                    long ticks;
+                    if (sep <= 0 || !long.TryParse(lines[i].Substring(0, sep), out ticks)) continue;
+                    if ((now - new DateTime(ticks)).TotalHours > 12) continue;
+                    if (lines[i].Substring(sep + 1) == msgId) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private async Task<string> DouyinMonitorLatestMessageIdAsync()
+        {
+            string js = @"(function(){try{var e=document.querySelector('[data-message-id]');return e?(e.getAttribute('data-message-id')||''):'';}catch(e){return '';}})()";
+            return (await DouyinMonitorEvalAsync(js)) ?? "";
+        }
+
+        private async Task<bool> DouyinMonitorSendStickerAsync(string contact, string stickerName)
+        {
+            string name = StickerLogic.NormalizeName(stickerName);
+            if (name.Length == 0) return false;
+            if (douyinMonitorWeb == null || douyinMonitorWeb.CoreWebView2 == null) return false;
+            string path = DouyinStickerFile(name);
+            if (string.IsNullOrEmpty(path)) { Log("douyin sticker missing " + name); return false; }
+            try
+            {
+                string beforeId = await DouyinMonitorLatestMessageIdAsync();
+                string expr = @"(function(){
+                    try{
+                        var es=document.querySelectorAll('.componentsRightPanelinputArea input[type=file], .semi-upload input[type=file]');
+                        for(var i=0;i<es.length;i++){
+                            var c=(es[i].className||'').toString();
+                            if(c.indexOf('semi-upload-hidden-input')>=0 && c.indexOf('replace')<0) return es[i];
+                        }
+                        return es.length?es[0]:null;
+                    }catch(e){return null;}
+                })()";
+                var core = douyinMonitorWeb.CoreWebView2;
+                string evalMethod = "{\"expression\":" + DouyinCdpJsonString(expr) + ",\"returnByValue\":false}";
+                string evalResp = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", evalMethod);
+                Dictionary<string, object> root = MiniJson.AsObject(MiniJson.Parse(evalResp));
+                Dictionary<string, object> result = root != null && root.ContainsKey("result")
+                    ? MiniJson.AsObject(root["result"]) : null;
+                string objectId = result != null ? MiniJson.GetString(result, "objectId") : "";
+                if (objectId.Length == 0)
+                {
+                    Log("douyin sticker input not found " + ChatLogic.Shorten(evalResp ?? "", 160));
+                    return false;
+                }
+                try { await core.CallDevToolsProtocolMethodAsync("DOM.enable", "{}"); } catch { }
+                string setMethod = "{\"files\":[" + DouyinCdpJsonString(path) + "],\"objectId\":" + DouyinCdpJsonString(objectId) + "}";
+                string setResp = await core.CallDevToolsProtocolMethodAsync("DOM.setFileInputFiles", setMethod);
+                Log("douyin sticker file set " + name + " resp=" + ChatLogic.Shorten(setResp ?? "", 120));
+                string confirmJs = @"(function(contact){
+                    try{
+                        var btn=document.querySelector('.MsgInputSendFileModalbtnSure');
+                        if(!btn || !btn.getClientRects().length) return 'wait';
+                        var modal=btn.closest('.semi-modal');
+                        var txt=modal?(modal.innerText||''):'';
+                        if(txt.indexOf(contact) < 0){ return 'wrong'; }
+                        btn.click();
+                        return 'clicked';
+                    }catch(e){return 'ERR:'+e.message;}
+                })(" + JsQuote(contact) + ")";
+                bool confirmed = false;
+                for (int i = 0; i < 28; i++)
+                {
+                    await Task.Delay(600);
+                    if (!confirmed)
+                    {
+                        string cr = await DouyinMonitorEvalAsync(confirmJs);
+                        if (cr == "clicked")
+                        {
+                            confirmed = true;
+                            Log("douyin sticker confirm clicked " + contact + " " + name);
+                        }
+                        else if (cr == "wrong")
+                        {
+                            Log("douyin sticker modal contact mismatch " + contact + " " + name);
+                            await DouyinMonitorEvalAsync("(function(){try{var b=document.querySelector('.MsgInputSendFileModalbtnCancle');if(b)b.click();}catch(e){}})()");
+                            return false;
+                        }
+                    }
+                    string nowId = await DouyinMonitorLatestMessageIdAsync();
+                    if (string.IsNullOrEmpty(nowId) || nowId == beforeId) continue;
+                    List<DouyinTextMessage> after = ParseDouyinMessages(await DouyinMonitorEvalB64Async(DouyinMonitorMessagesJs));
+                    if (after.Count > 0 && after[0].FromMe)
+                    {
+                        DouyinRememberOwnSticker(nowId);
+                        Log("douyin sticker uploaded " + contact + " " + name + " id=" + ChatLogic.Shorten(nowId, 24) + " text=" + ChatLogic.Shorten(after[0].Text ?? "", 30));
+                        return true;
+                    }
+                }
+                await DouyinMonitorEvalAsync("(function(){try{var b=document.querySelector('.MsgInputSendFileModalbtnCancle');if(b && b.getClientRects().length)b.click();}catch(e){}})()");
+                Log("douyin sticker not confirmed " + contact + " " + name);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                Log("douyin sticker send fail " + name + " " + ex.Message);
+                return false;
+            }
         }
 
         private async Task<bool> DouyinMonitorSendAsync(string text)

@@ -1072,6 +1072,7 @@ namespace XiaoxiaoZhuochong.Tests
                 + "        public static string HandleCommand(string userText) { return \"\"; }\n"
                 + "        public static string TransformReply(string userText, string reply) { return reply; }\n"
                 + "        public static string PickSticker(string userText, string reply) { return \"\"; }\n"
+                + "        public static string PickDouyinSticker(string contact, string userText, string reply) { return \"\"; }\n"
                 + "    }\n}\n```";
             SelfUpdateCodeProposal prop = SelfUpdateLogic.ParseCodeProposal(proposalRaw);
             Eq("提案标题解析", "多接一句关心", prop.Title);
@@ -1081,10 +1082,12 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("提案无内容", "", noneProp.Title);
             string reason;
             True("提案代码安全校验", SelfUpdateLogic.ValidateGeneratedCode(prop.Code, out reason), reason);
-            string badCode = "using System.IO;\nnamespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){File.Delete(\"x\");return \"\";} public static string TransformReply(string a,string b){return b;} public static string PickSticker(string a,string b){return \"\";} } }";
+            string badCode = "using System.IO;\nnamespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){File.Delete(\"x\");return \"\";} public static string TransformReply(string a,string b){return b;} public static string PickSticker(string a,string b){return \"\";} public static string PickDouyinSticker(string c,string a,string b){return \"\";} } }";
             True("提案拦截文件调用", !SelfUpdateLogic.ValidateGeneratedCode(badCode, out reason) && reason.Contains("System.IO"), reason);
-            string dangerCode = "namespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){return \"\";} public static string TransformReply(string a,string b){System.Diagnostics.Process.Start(\"x\");return b;} public static string PickSticker(string a,string b){return \"\";} } }";
+            string dangerCode = "namespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){return \"\";} public static string TransformReply(string a,string b){System.Diagnostics.Process.Start(\"x\");return b;} public static string PickSticker(string a,string b){return \"\";} public static string PickDouyinSticker(string c,string a,string b){return \"\";} } }";
             True("提案拦截进程调用", !SelfUpdateLogic.ValidateGeneratedCode(dangerCode, out reason), reason);
+            string oldCode = "namespace XiaoxiaoZhuochong { internal static class SelfUpdateGenerated { public static string ExtraPrompt(){return \"\";} public static string HandleCommand(string s){return \"\";} public static string TransformReply(string a,string b){return b;} public static string PickSticker(string a,string b){return \"\";} } }";
+            True("提案要求抖音表情方法", !SelfUpdateLogic.ValidateGeneratedCode(oldCode, out reason) && reason.Contains("缺少必需的方法"), reason);
 
             string askQ = SelfUpdateLogic.BuildDouyinProposalQuestion("多接一句关心", "对方说累的时候多一句关心");
             True("抖音提问带标题", askQ.Contains("多接一句关心") && askQ.Contains("同意"), askQ);
@@ -1099,7 +1102,8 @@ namespace XiaoxiaoZhuochong.Tests
             string codePrompt = SelfUpdateLogic.BuildCodeProposalPrompt(repos, new string[] { "【demo】\npublic class A {}" }, "old code", "error CS1002");
             True("提案提示包含源码", codePrompt.Contains("public class A"), null);
             True("提案提示包含编译错误", codePrompt.Contains("error CS1002"), null);
-            True("提案提示包含方法模板", codePrompt.Contains("TransformReply") && codePrompt.Contains("PickSticker"), null);
+            True("提案提示包含方法模板", codePrompt.Contains("TransformReply") && codePrompt.Contains("PickSticker") && codePrompt.Contains("PickDouyinSticker"), null);
+            True("提案提示偏向聊天扩展", codePrompt.Contains("AI 聊天功能扩展") && codePrompt.Contains("发表情包"), null);
 
             string pdir = Path.Combine(Path.GetTempPath(), "xiaoxiao_proposal_" + Guid.NewGuid().ToString("N").Substring(0, 6));
             try
@@ -1133,6 +1137,7 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("生成扩展默认命令", "", SelfUpdateGeneratedRuntime.HandleCommand("你好"));
             Eq("生成扩展默认回复", "原回复", SelfUpdateGeneratedRuntime.TransformReply("你好", "原回复"));
             Eq("生成扩展默认表情", "", SelfUpdateGeneratedRuntime.PickSticker("你好", "原回复"));
+            Eq("生成扩展默认抖音表情", "", SelfUpdateGeneratedRuntime.PickDouyinSticker("阿枫", "你好", "原回复"));
 
             Eq("表情包数量", 9, StickerLogic.ValidNames().Length);
             Eq("表情包中文名映射", "happy", StickerLogic.NormalizeName("开心"));
@@ -1151,6 +1156,31 @@ namespace XiaoxiaoZhuochong.Tests
             Eq("回复自动猜表情", "cheer", StickerLogic.GuessForReply("别难过，加油呀"));
             Eq("普通回复不猜表情", "", StickerLogic.GuessForReply("今天吃了面条"));
             True("提示词包含表情包", StickerLogic.BuildPromptHint().Contains("[表情:开心]") && StickerLogic.BuildPromptHint().Contains("抱抱"), null);
+
+            // 抖音表情包：点名、标签、自更新、语气提示、主动概率与冷却
+            Random drnd = new Random(5);
+            StickerLogic.DouyinStickerPlan dReq = StickerLogic.PlanDouyinReply("发个委屈的表情包", "才不要", "", 99, 999999, 0.9, "", drnd);
+            Eq("抖音点名表情包", "sad", dReq.Sticker);
+            True("抖音点名只发图", dReq.StickerOnly && dReq.CleanReply.Length == 0, null);
+            StickerLogic.DouyinStickerPlan dTag = StickerLogic.PlanDouyinReply("今天好累", "抱抱你，早点休息。[表情：抱抱]", "", 99, 999999, 0.9, "", drnd);
+            Eq("抖音标签表情包", "hug", dTag.Sticker);
+            Eq("抖音标签从回复摘掉", "抱抱你，早点休息。", dTag.CleanReply);
+            StickerLogic.DouyinStickerPlan dGen = StickerLogic.PlanDouyinReply("在干嘛", "刚看完书", "", 99, 999999, 0.9, "开心", drnd);
+            Eq("抖音自更新选表情", "happy", dGen.Sticker);
+            StickerLogic.DouyinStickerPlan dCue = StickerLogic.PlanDouyinReply("晚安啦", "晚安，做个好梦", "", 99, 999999, 0.95, "", drnd);
+            Eq("抖音语气猜表情", "sleepy", dCue.Sticker);
+            True("抖音有情绪会主动配图", dCue.Proactive, null);
+            StickerLogic.DouyinStickerPlan dRoll = StickerLogic.PlanDouyinReply("今天吃了面条", "味道怎么样", "", 99, 999999, 0.1, "", drnd);
+            True("抖音平常也会主动挑表情", dRoll.Sticker.Length > 0 && dRoll.Proactive, dRoll.Sticker);
+            StickerLogic.DouyinStickerPlan dNoRoll = StickerLogic.PlanDouyinReply("今天吃了面条", "味道怎么样", "", 99, 999999, 0.95, "", drnd);
+            Eq("抖音平淡回复不硬发", "", dNoRoll.Sticker);
+            StickerLogic.DouyinStickerPlan dCool = StickerLogic.PlanDouyinReply("晚安啦", "晚安，做个好梦", "sleepy", 1, 10, 0.1, "", drnd);
+            Eq("抖音表情冷却中不发", "", dCool.Sticker);
+            StickerLogic.DouyinStickerPlan dTurns = StickerLogic.PlanDouyinReply("晚安啦", "晚安，做个好梦", "sleepy", 1, 999999, 0.1, "", drnd);
+            Eq("抖音连续两条内不重复发图", "", dTurns.Sticker);
+            StickerLogic.DouyinStickerPlan dAgain = StickerLogic.PlanDouyinReply("晚安啦", "晚安，做个好梦", "sleepy", 2, 999999, 0.95, "", drnd);
+            True("抖音冷却结束主动发图", dAgain.Sticker.Length > 0, dAgain.Sticker);
+            Eq("抖音想你会选喜欢", "love", StickerLogic.GuessForDouyin("想你了", "我也想你"));
 
             True("从未学过要学", SelfUpdateLogic.NeedsRun(DateTime.MinValue, DateTime.Now, 30), null);
             True("29 分钟不学", !SelfUpdateLogic.NeedsRun(DateTime.Now.AddMinutes(-29), DateTime.Now, 30), null);

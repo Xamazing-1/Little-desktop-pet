@@ -55,5 +55,15 @@ namespace XiaoxiaoZhuochong
             }
             catch { return ""; }
         }
+
+        public static string PickDouyinSticker(string contact, string userText, string reply)
+        {
+            try
+            {
+                string s = StickerLogic.NormalizeName(SelfUpdateGenerated.PickDouyinSticker(contact ?? "", userText ?? "", reply ?? ""));
+                return s.Length > 0 && StickerLogic.IsValid(s) ? s : "";
+            }
+            catch { return ""; }
+        }
     }
 }

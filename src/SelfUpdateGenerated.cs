@@ -15,5 +15,7 @@ namespace XiaoxiaoZhuochong
         public static string TransformReply(string userText, string reply) { return reply; }
         // 想给这句回复配一张表情包就返回名字：happy、love、shy、sad、angry、cheer、sleepy、curious、hug；不配就返回空字符串
         public static string PickSticker(string userText, string reply) { return ""; }
+        // 抖音私信里想主动发一张表情包就返回名字（写法同上）；不发就返回空字符串
+        public static string PickDouyinSticker(string contact, string userText, string reply) { return ""; }
     }
 }

@@ -187,6 +187,108 @@ namespace XiaoxiaoZhuochong
             return "";
         }
 
+        public sealed class DouyinStickerPlan
+        {
+            public string Sticker = "";
+            public string CleanReply = "";
+            public bool StickerOnly = false;
+            public bool Proactive = false;
+        }
+
+        public const double DouyinProactiveChance = 0.4;
+        public const int DouyinMinTurnsBetween = 2;
+        public const int DouyinCooldownSeconds = 45;
+
+        /// <summary>抖音闲聊时按对方的话和回复语气猜一张，比本地回复的触发词宽一点。</summary>
+        public static string GuessForDouyin(string incoming, string reply)
+        {
+            string g = GuessForReply(reply);
+            if (g.Length > 0) return g;
+            string s = ((incoming ?? "") + " " + (reply ?? "")).Trim();
+            if (s.Length == 0) return "";
+            if (s.IndexOf("想你", StringComparison.Ordinal) >= 0
+                || s.IndexOf("爱你", StringComparison.Ordinal) >= 0
+                || s.IndexOf("喜欢你", StringComparison.Ordinal) >= 0) return "love";
+            if (s.IndexOf("生气", StringComparison.Ordinal) >= 0
+                || s.IndexOf("气死", StringComparison.Ordinal) >= 0
+                || s.IndexOf("烦死", StringComparison.Ordinal) >= 0) return "angry";
+            if (s.IndexOf("害羞", StringComparison.Ordinal) >= 0
+                || s.IndexOf("脸红", StringComparison.Ordinal) >= 0) return "shy";
+            if (s.IndexOf("抱抱", StringComparison.Ordinal) >= 0
+                || s.IndexOf("贴贴", StringComparison.Ordinal) >= 0) return "hug";
+            if (s.IndexOf("晚安", StringComparison.Ordinal) >= 0
+                || s.IndexOf("去睡", StringComparison.Ordinal) >= 0
+                || s.IndexOf("好困", StringComparison.Ordinal) >= 0) return "sleepy";
+            if (s.IndexOf("哈哈", StringComparison.Ordinal) >= 0
+                || s.IndexOf("开心", StringComparison.Ordinal) >= 0
+                || s.IndexOf("高兴", StringComparison.Ordinal) >= 0) return "happy";
+            if (s.IndexOf("加油", StringComparison.Ordinal) >= 0
+                || s.IndexOf("别难过", StringComparison.Ordinal) >= 0
+                || s.IndexOf("别放弃", StringComparison.Ordinal) >= 0) return "cheer";
+            if (s.IndexOf("委屈", StringComparison.Ordinal) >= 0
+                || s.IndexOf("呜呜", StringComparison.Ordinal) >= 0
+                || s.IndexOf("难过", StringComparison.Ordinal) >= 0) return "sad";
+            if (s.IndexOf("疑问", StringComparison.Ordinal) >= 0
+                || s.IndexOf("好奇", StringComparison.Ordinal) >= 0
+                || s.IndexOf("怎么回事", StringComparison.Ordinal) >= 0) return "curious";
+            return "";
+        }
+
+        private static string AvoidRepeat(string pick, string last, Random rnd)
+        {
+            string p = NormalizeName(pick);
+            string l = NormalizeName(last);
+            if (p.Length == 0 || p != l || All.Length < 2) return p;
+            Random r = rnd ?? new Random();
+            int idx = 0;
+            for (int i = 0; i < All.Length; i++)
+                if (All[i].Name == p) { idx = i; break; }
+            int offset = 1 + r.Next(All.Length - 1);
+            return All[(idx + offset) % All.Length].Name;
+        }
+
+        /// <summary>
+        /// 抖音私信的发图计划：先摘掉回复里的 [表情:…] 标记；对方明确要表情包就只发图；
+        /// 平时优先用标记 / 自更新扩展 / 语气明显的话，否则按概率主动挑一张，并限制冷却和连续条数。
+        /// </summary>
+        public static DouyinStickerPlan PlanDouyinReply(string incoming, string reply, string lastSticker,
+            int turnsSinceSticker, double secondsSinceSticker, double roll, string generatedPick, Random rnd)
+        {
+            DouyinStickerPlan plan = new DouyinStickerPlan();
+            string clean;
+            string tag = ExtractStickerTag(reply ?? "", out clean);
+            plan.CleanReply = clean;
+            string inText = (incoming ?? "").Trim();
+            if (IsStickerRequest(inText))
+            {
+                plan.Sticker = PickForRequest(inText, lastSticker, rnd);
+                plan.CleanReply = "";
+                plan.StickerOnly = true;
+                plan.Proactive = false;
+                return plan;
+            }
+            string pick = tag;
+            if (pick.Length == 0) pick = NormalizeName(generatedPick);
+            bool explicitPick = pick.Length > 0;
+            if (pick.Length == 0) pick = GuessForDouyin(inText, clean);
+            bool cue = pick.Length > 0;
+            bool cooldownOk = turnsSinceSticker >= DouyinMinTurnsBetween
+                && (secondsSinceSticker >= DouyinCooldownSeconds || secondsSinceSticker < 0);
+            if (cue)
+            {
+                if (!cooldownOk) return plan;
+                plan.Sticker = AvoidRepeat(pick, lastSticker, rnd);
+                plan.Proactive = !explicitPick;
+                return plan;
+            }
+            if (cooldownOk && roll < DouyinProactiveChance)
+            {
+                plan.Sticker = AvoidRepeat(PickForRequest("", lastSticker, rnd), lastSticker, rnd);
+                plan.Proactive = true;
+            }
+            return plan;
+        }
+
         /// <summary>运行时从资源包取表情图片的相对路径。</summary>
         public static string ResourcePath(string name)
         {
