@@ -56,14 +56,7 @@ foreach ($st in $stickers) {
     Add-File $st.FullName ("stickers/" + $st.Name) "stickers"
 }
 
-# 5) 她的房间：页面、底图和两个室内立绘，运行时填进 WebView2
-$roomDir = Join-Path $Root "assets\room"
-Add-File (Join-Path $roomDir "room.html") "room/room.html" "room"
-Add-File (Join-Path $roomDir "room.jpg") "room/room.jpg" "room"
-Add-File (Join-Path $roomDir "pet_idle.png") "room/pet_idle.png" "room"
-Add-File (Join-Path $roomDir "pet_sit.png") "room/pet_sit.png" "room"
-
-# 6) QQ农场一键长草（微信版）：内嵌独立小工具 exe 与七个模板
+# 5) QQ农场一键长草（微信版）：内嵌独立小工具 exe 与七个模板
 # 运行时由 Pet.Farm.cs 解到本机缓存再执行，发布目录仍然只有一个 小小桌宠.exe
 $farmDir = Join-Path $Root "assets\farm"
 Add-File (Join-Path $farmDir "QQ农场一键长草.exe") "farm/QQ农场一键长草.exe" "farm"
@@ -84,7 +77,6 @@ $manifest = [ordered]@{
         @{ name = "fonts"; path = "fonts"; count = 2 },
         @{ name = "root"; path = "."; count = 2 },
         @{ name = "stickers"; path = "stickers"; count = $stickers.Count },
-        @{ name = "room"; path = "room"; count = 4 },
         @{ name = "farm"; path = "farm"; count = (1 + $farmTpls.Count) }
     )
 }

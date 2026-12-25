@@ -489,7 +489,6 @@ namespace XiaoxiaoZhuochong
             talk.DropDownItems.Add(Sep());
             talk.DropDownItems.Add(Mi("重新进行初次设定…", delegate { ResetProfile(); }));
             m.Items.Add(talk);
-            m.Items.Add(Mi("她的房间", delegate { RoomMenuClick(); }));
 
             // 自我更新：每 30 分钟去 GitHub 找 AI 记忆 / 情绪 / 架构的资料，提炼后小幅调整提示词与本地模型参数
             WF.ToolStripMenuItem selfUpdateMenu = new WF.ToolStripMenuItem("自我更新");

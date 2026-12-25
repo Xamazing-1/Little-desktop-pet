@@ -518,7 +518,6 @@ private double hungerBase = 22.0;
         {
             closingApp = true;
             HideChat();
-            CloseRoomWindow();
             StopFarmRun();              // 退出时把小工具一起收掉，别留后台点鼠标
             StopAutoDouyin();
             StopDouyinMonitor();
