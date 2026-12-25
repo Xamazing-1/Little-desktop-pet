@@ -80,6 +80,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestDouyinChatLog();
             TestDouyinShare();
             TestVideoLogic();
+            TestRoom();
             TestPerformanceCore();
 
             Console.WriteLine();
@@ -1626,6 +1627,114 @@ namespace XiaoxiaoZhuochong.Tests
                 Eq("Janitor 删除旧 tmp", 1, r.Files);
                 True("Janitor 保留新 tmp", File.Exists(fresh), null);
                 True("Janitor 不删非目标", File.Exists(keep), null);
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        private static void TestRoom()
+        {
+            Eq("Room 天气清洗 rain", "rain", RoomLogic.CleanWeather(" RAIN "));
+            Eq("Room 天气清洗 snow", "snow", RoomLogic.CleanWeather("snow"));
+            Eq("Room 天气清洗 默认", "clear", RoomLogic.CleanWeather("storm"));
+            Eq("Room 时段清洗 noon", "noon", RoomLogic.CleanPeriod("NOON"));
+            Eq("Room 时段清洗 默认", "auto", RoomLogic.CleanPeriod("midnight"));
+            Eq("Room 天气文案", "雨天", RoomLogic.WeatherLabel("rain"));
+            Eq("Room 时段文案", "晚间", RoomLogic.PeriodLabel("night"));
+
+            Eq("Room 站姿", "idle", RoomLogic.PoseForState("Idle"));
+            Eq("Room 坐姿 SitIdle", "sit", RoomLogic.PoseForState("SitIdle"));
+            Eq("Room 坐姿 Study", "sit", RoomLogic.PoseForState("Study"));
+            Eq("Room 坐姿 SitUp", "sit", RoomLogic.PoseForState("SitUp"));
+            Eq("Room 抱抱仍站立", "idle", RoomLogic.PoseForState("Hug"));
+
+            string studyLine = RoomLogic.StateLine("Study", 10, 125);
+            True("Room 看书状态含剩余分钟", studyLine.Contains("3 分钟"), studyLine);
+            string hungryLine = RoomLogic.StateLine("Idle", 80, 0);
+            True("Room 饿了状态", hungryLine.Contains("饿"), hungryLine);
+            Eq("Room 吃饭状态", "正在乖乖吃饭", RoomLogic.StateLine("FeedBase", 0, 0));
+            True("Room 饥饿问候", RoomLogic.GreetingFor("Idle", 80, 20).Contains("饿"), null);
+            True("Room 早上问候", RoomLogic.GreetingFor("Idle", 10, 8).Contains("早上"), null);
+            True("Room 晚上问候", RoomLogic.GreetingFor("Idle", 10, 20).Contains("晚上"), null);
+            True("Room 委屈问候", RoomLogic.GreetingFor("Crying", 10, 12).Contains("呜"), null);
+
+            string nasty = "她说\"好\"\n</script>&'";
+            string escaped = RoomLogic.JsonString(nasty);
+            True("Room JSON 转义引号", escaped.Contains("\\\""), escaped);
+            True("Room JSON 转义换行", escaped.Contains("\\n"), escaped);
+            True("Room JSON 转义 script 标签", escaped.Contains("\\u003c/script\\u003e") && !escaped.Contains("</script>"), escaped);
+            True("Room JSON 转义 & 和单引号", escaped.Contains("\\u0026") && escaped.Contains("\\u0027"), escaped);
+            object back = MiniJson.Parse(escaped);
+            Eq("Room JSON 转义可还原", nasty, back as string);
+
+            Eq("Room 记忆缩写", "123456…", RoomLogic.ShortenMemory("123456789", 6));
+            Eq("Room 记忆换行替换", "a b", RoomLogic.ShortenMemory("a\nb", 10));
+
+            RoomState st = new RoomState();
+            st.PetName = "小\"小";
+            st.UserName = "阿舟";
+            st.Affection = 72.4;
+            st.Hunger = 35.0;
+            st.StateLine = "正在 <发呆>";
+            st.Pose = "sit";
+            st.Greeting = "你回来啦";
+            st.TimeText = "20:15";
+            st.PeriodMode = "weird";
+            st.Weather = "RAIN";
+            st.Lamp = false;
+            st.Memories = new string[] { "记得吃饭", "<script>alert(1)</script>", "", "第三条", "五", "六", "七", "八" };
+            string json = RoomLogic.BuildStateJson(st);
+            Dictionary<string, object> obj = MiniJson.AsObject(MiniJson.Parse(json));
+            True("Room 状态 JSON 可解析", obj != null, json);
+            if (obj != null)
+            {
+                Eq("Room JSON 名字", "小\"小", MiniJson.GetString(obj, "petName"));
+                Eq("Room JSON 好感", 72, MiniJson.GetInt(obj, "affection", -1));
+                Eq("Room JSON 饥饿", 35, MiniJson.GetInt(obj, "hunger", -1));
+                Eq("Room JSON 姿态", "sit", MiniJson.GetString(obj, "pose"));
+                Eq("Room JSON 时段回退", "auto", MiniJson.GetString(obj, "periodMode"));
+                Eq("Room JSON 天气规范", "rain", MiniJson.GetString(obj, "weather"));
+                True("Room JSON 灯关闭", !(bool)obj["lamp"], null);
+                List<object> mems = MiniJson.AsArray(obj["memories"]);
+                Eq("Room JSON 记忆最多六条", 6, mems == null ? 0 : mems.Count);
+                Eq("Room JSON 首条记忆", "记得吃饭", mems == null ? "" : mems[0] as string);
+                string second = mems != null && mems.Count > 1 ? mems[1] as string : "";
+                Eq("Room JSON 记忆转发义", "<script>alert(1)</script>", second);
+                True("Room JSON 不含裸 script 标签", json.IndexOf("<script>", StringComparison.Ordinal) < 0, json);
+            }
+
+            string html = RoomLogic.FillTemplate("<html>__ROOM_BG__|__PET_IDLE__|__PET_SIT__|window.__ROOM_DATA__=__ROOM_STATE_JSON__</html>", "bg", "idle", "sit", "{\"ok\":1}");
+            Eq("Room 模板填充", "<html>bg|idle|sit|window.__ROOM_DATA__={\"ok\":1}</html>", html);
+            True("Room 模板无残留占位符", html.IndexOf("__ROOM_BG__", StringComparison.Ordinal) < 0 && html.IndexOf("__PET_IDLE__", StringComparison.Ordinal) < 0 && html.IndexOf("__PET_SIT__", StringComparison.Ordinal) < 0 && html.IndexOf("__ROOM_STATE_JSON__", StringComparison.Ordinal) < 0, html);
+            string real = RoomLogic.FillTemplate("<script>window.__ROOM_DATA__ = __ROOM_STATE_JSON__;</script>", "", "", "", "{\"petName\":\"小小\"}");
+            True("Room 模板不破坏 window.__ROOM_DATA__", real.Contains("window.__ROOM_DATA__ = {\"petName\":\"小小\"};"), real);
+            True("Room 热区校验", RoomLogic.IsValidHotspot("rug") && !RoomLogic.IsValidHotspot("roof"), null);
+
+            string dir = Path.Combine(Path.GetTempPath(), "xiaoxiao_room_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string path = Path.Combine(dir, "data", "room.ini");
+                RoomPrefs defaults = RoomPrefs.Load(path);
+                Eq("Room 默认天气", "clear", defaults.Weather);
+                Eq("Room 默认时段", "auto", defaults.PeriodMode);
+                Eq("Room 默认灯", true, defaults.Lamp);
+                RoomPrefs p = new RoomPrefs();
+                p.Weather = "snow";
+                p.PeriodMode = "night";
+                p.Lamp = false;
+                p.Save(path);
+                RoomPrefs loaded = RoomPrefs.Load(path);
+                Eq("Room 保存天气", "snow", loaded.Weather);
+                Eq("Room 保存时段", "night", loaded.PeriodMode);
+                Eq("Room 保存灯", false, loaded.Lamp);
+                File.WriteAllText(path, "weather=bad\nperiod=dawn\nlamp=1\njunk\n");
+                RoomPrefs bad = RoomPrefs.Load(path);
+                Eq("Room 坏天气回退", "clear", bad.Weather);
+                Eq("Room 读时段", "dawn", bad.PeriodMode);
+                Eq("Room 读灯", true, bad.Lamp);
             }
             finally
             {
