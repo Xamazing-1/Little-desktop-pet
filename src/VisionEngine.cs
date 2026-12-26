@@ -297,37 +297,6 @@ namespace XiaoxiaoZhuochong
             return "";
         }
 
-        /// <summary>依次看几张关键帧，去重并拼成一段画面摘要。最多 MaxFrames 张，避免一段视频等太久。</summary>
-        public static string DescribeFrames(IList<string> paths)
-        {
-            if (paths == null || paths.Count == 0) return "";
-            int limit = MaxFrames <= 0 ? 1 : MaxFrames;
-            List<string> caps = new List<string>();
-            for (int i = 0; i < paths.Count && caps.Count < limit; i++)
-            {
-                string cap = DescribeImage(paths[i]);
-                if (cap.Length < 4) continue;
-                bool dup = false;
-                for (int k = 0; k < caps.Count; k++)
-                {
-                    if (SameCaption(caps[k], cap)) { dup = true; break; }
-                }
-                if (!dup) caps.Add(cap);
-            }
-            if (caps.Count == 0) return "";
-            return VideoLogic.CleanPromptText(string.Join("；", caps.ToArray()), 240);
-        }
-
-        private static bool SameCaption(string a, string b)
-        {
-            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
-            if (a == b) return true;
-            int n = Math.Min(a.Length, b.Length);
-            int same = 0;
-            for (int i = 0; i < n; i++) if (a[i] == b[i]) same++;
-            return n >= 10 && same * 100 / n >= 75;
-        }
-
         private static string CleanCaption(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";

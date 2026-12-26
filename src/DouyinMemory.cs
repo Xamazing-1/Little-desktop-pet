@@ -219,17 +219,7 @@ namespace XiaoxiaoZhuochong
             return s;
         }
 
-        private string DouyinHistoryTranscript(string contact, int max)
-        {
-            List<DouyinChatLine> lines = DouyinHistoryRecent(contact, max);
-            if (lines.Count == 0) return "";
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < lines.Count; i++)
-                sb.Append(lines[i].FromMe ? "我：" : "对方：")
-                    .Append(DouyinNormalizeMessageText(contact, lines[i].Text)).Append('\n');
-            return sb.ToString();
-        }
-
+        
         /// <summary>整理联系人小记时只看对方说的话，避免把主人/桌宠的内容记成对方的事。</summary>
         private string DouyinHistoryIncomingTranscript(string contact, int max)
         {

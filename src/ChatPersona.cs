@@ -108,14 +108,7 @@ namespace XiaoxiaoZhuochong
             return tier;
         }
 
-        public static string TierName(int tier)
-        {
-            if (tier == TierSevenDay) return "7天级";
-            if (tier == TierFifteenDay) return "15天级";
-            if (tier == TierPermanent) return "暂时永久级";
-            return "暂时遗忘";
-        }
-
+        
         public static string FormatTime(DateTime t)
         {
             return t.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);

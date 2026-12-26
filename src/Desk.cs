@@ -57,9 +57,7 @@ namespace XiaoxiaoZhuochong
         [DllImport("user32.dll")]
         public static extern IntPtr GetAncestor(IntPtr hwnd, int flags);
 
-        [DllImport("user32.dll")]
-        public static extern IntPtr WindowFromPoint(POINT p);
-
+        
         public const int GA_ROOT = 2;
 
         [DllImport("user32.dll")]

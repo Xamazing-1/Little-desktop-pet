@@ -115,13 +115,7 @@ namespace XiaoxiaoZhuochong
             return found;
         }
 
-        public static string StripTags(string reply)
-        {
-            string clean;
-            ExtractStickerTag(reply, out clean);
-            return clean;
-        }
-
+        
         private static string CleanText(string raw)
         {
             string s = (raw ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
@@ -301,9 +295,5 @@ namespace XiaoxiaoZhuochong
             return "【表情包】想配一张表情包时，在回复最后加 [表情:开心] 这样的标记，可选：开心、喜欢、害羞、委屈、生气、加油、困困、疑问、抱抱。一次最多一个，不用每句都发；不想发就别写，也不要用别的格式写。";
         }
 
-        public static string NamesHint()
-        {
-            return "happy=开心，love=喜欢，shy=害羞，sad=委屈，angry=生气，cheer=加油，sleepy=困困，curious=疑问，hug=抱抱";
-        }
-    }
+            }
 }

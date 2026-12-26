@@ -1,22 +1,10 @@
 // 小小桌宠 · 入口：单实例、全局异常兜底、崩溃记录
 
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Effects;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Microsoft.Win32;
-using WF = System.Windows.Forms;
-using SD = System.Drawing;
 
 namespace XiaoxiaoZhuochong
 {

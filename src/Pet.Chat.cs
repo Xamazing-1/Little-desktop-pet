@@ -225,13 +225,7 @@ namespace XiaoxiaoZhuochong
             nextChatter = now.AddSeconds(45 + rnd.NextDouble() * 60);
         }
 
-        private void ToggleChat()
-        {
-            EnsureChatWindow();
-            if (chatWin.IsVisible) HideChat();
-            else { ShowChat(); Say("我在听，说吧～", 3.0); }
-        }
-
+        
         // 面板贴在角色下端：底边贴着她的脚，横向以她为中心，碰到屏幕边按工作区夹住
         private void UpdateChatFollow(bool force)
         {
