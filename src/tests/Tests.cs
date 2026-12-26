@@ -76,6 +76,7 @@ namespace XiaoxiaoZhuochong.Tests
             TestDouyinPreference();
             TestSelfUpdate();
             TestSocialPing();
+            TestHoliday();
             TestFarm();
             TestDouyinChatLog();
             TestDouyinShare();
@@ -1288,6 +1289,89 @@ namespace XiaoxiaoZhuochong.Tests
                 True("主动消息不出现模型", line.IndexOf("模型", StringComparison.Ordinal) < 0, line);
                 True("主动消息不出现程序", line.IndexOf("程序", StringComparison.Ordinal) < 0, line);
             }
+        }
+
+        // ---------------------------------------------------------------- 节日祝福
+        private static void TestHoliday()
+        {
+            Eq("元旦识别", "元旦", HolidayLogic.GetHoliday(new DateTime(2026, 1, 1)).Name);
+            Eq("情人节识别", "情人节", HolidayLogic.GetHoliday(new DateTime(2026, 2, 14)).Name);
+            Eq("劳动节识别", "劳动节", HolidayLogic.GetHoliday(new DateTime(2026, 5, 1)).Name);
+            Eq("儿童节识别", "儿童节", HolidayLogic.GetHoliday(new DateTime(2026, 6, 1)).Name);
+            Eq("教师节识别", "教师节", HolidayLogic.GetHoliday(new DateTime(2026, 9, 10)).Name);
+            Eq("国庆节识别", "国庆节", HolidayLogic.GetHoliday(new DateTime(2026, 10, 1)).Name);
+            Eq("圣诞节识别", "圣诞节", HolidayLogic.GetHoliday(new DateTime(2026, 12, 25)).Name);
+            Eq("2026 清明识别", "清明节", HolidayLogic.GetHoliday(new DateTime(2026, 4, 5)).Name);
+            True("2026 清明前一天不是节日", HolidayLogic.GetHoliday(new DateTime(2026, 4, 4)) == null, null);
+            Eq("2026 母亲节识别", "母亲节", HolidayLogic.GetHoliday(new DateTime(2026, 5, 10)).Name);
+            Eq("2026 父亲节识别", "父亲节", HolidayLogic.GetHoliday(new DateTime(2026, 6, 21)).Name);
+            Eq("2026 除夕识别", "除夕", HolidayLogic.GetHoliday(new DateTime(2026, 2, 16)).Name);
+            Eq("2026 春节识别", "春节", HolidayLogic.GetHoliday(new DateTime(2026, 2, 17)).Name);
+            Eq("2026 元宵节识别", "元宵节", HolidayLogic.GetHoliday(new DateTime(2026, 3, 3)).Name);
+            Eq("2026 端午节识别", "端午节", HolidayLogic.GetHoliday(new DateTime(2026, 6, 19)).Name);
+            Eq("2026 七夕识别", "七夕", HolidayLogic.GetHoliday(new DateTime(2026, 8, 19)).Name);
+            Eq("2026 中秋节识别", "中秋节", HolidayLogic.GetHoliday(new DateTime(2026, 9, 25)).Name);
+            Eq("2026 重阳节识别", "重阳节", HolidayLogic.GetHoliday(new DateTime(2026, 10, 18)).Name);
+            Eq("2026 腊八节识别", "腊八节", HolidayLogic.GetHoliday(new DateTime(2026, 1, 26)).Name);
+            True("普通日子不是节日", HolidayLogic.GetHoliday(new DateTime(2026, 12, 27)) == null, null);
+            True("春节假期中间不是重复节日",
+                HolidayLogic.GetHoliday(new DateTime(2026, 2, 18)) == null, null);
+
+            True("早上 7:59 不发", !HolidayLogic.InSendWindow(new DateTime(2026, 12, 25, 7, 59, 0)), null);
+            True("早上 8:00 开始发", HolidayLogic.InSendWindow(new DateTime(2026, 12, 25, 8, 0, 0)), null);
+            True("晚上 22:59 还在发", HolidayLogic.InSendWindow(new DateTime(2026, 12, 25, 22, 59, 0)), null);
+            True("晚上 23:00 不发", !HolidayLogic.InSendWindow(new DateTime(2026, 12, 25, 23, 0, 0)), null);
+
+            HolidayInfo h = HolidayLogic.GetHoliday(new DateTime(2026, 12, 25));
+            string first = HolidayLogic.BuildGreeting(h, 0);
+            string second = HolidayLogic.BuildGreeting(h, 1);
+            True("圣诞祝福有文案", first.Length >= 6 && first.IndexOf("圣诞", StringComparison.Ordinal) >= 0, first);
+            True("不同序号能换一句", first != second, first + " / " + second);
+            True("序号循环取文案", HolidayLogic.BuildGreeting(h, h.Messages.Length) == first, null);
+            True("不存在的节日返回空", HolidayLogic.BuildGreeting(null, 0) == "", null);
+            foreach (HolidayInfo item in HolidayLogic.GetHolidays(new DateTime(2026, 10, 18)))
+            {
+                for (int i = 0; i < item.Messages.Length; i++)
+                {
+                    string line = item.Messages[i] ?? "";
+                    True("节日文案不空：" + item.Name, line.Length >= 6, line);
+                    True("节日文案不提助手：" + item.Name, line.IndexOf("助手", StringComparison.Ordinal) < 0, line);
+                    True("节日文案不提模型：" + item.Name, line.IndexOf("模型", StringComparison.Ordinal) < 0, line);
+                    True("节日文案不提程序：" + item.Name, line.IndexOf("程序", StringComparison.Ordinal) < 0, line);
+                }
+            }
+
+            Eq("2020 国庆中秋同日两个节日", 2, HolidayLogic.GetHolidays(new DateTime(2020, 10, 1)).Count);
+
+            string key = HolidayLogic.BuildSentKey(new DateTime(2026, 12, 25, 9, 0, 0), "christmas", "小鱼");
+            Eq("发送记录 key 格式", "20261225|christmas|小鱼", key);
+            string dir = Path.Combine(Path.GetTempPath(), "xiaoxiao_holiday_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string file = Path.Combine(dir, "douyin_holidays.ini");
+                HashSet<string> sent = HolidayLogic.LoadSent(file, new DateTime(2026, 12, 25));
+                Eq("没有记录文件时为空", 0, sent.Count);
+                sent.Add(key);
+                sent.Add(HolidayLogic.BuildSentKey(new DateTime(2026, 12, 24), "christmas", "小鱼"));
+                sent.Add(HolidayLogic.BuildSentKey(new DateTime(2025, 1, 1), "newyear", "小鱼"));
+                HolidayLogic.SaveSent(file, sent);
+                HashSet<string> loaded = HolidayLogic.LoadSent(file, new DateTime(2026, 12, 25));
+                Eq("当天记录读回", 2, loaded.Count);
+                True("当天已发能查重", loaded.Contains(key), null);
+                True("太旧的记录自动丢弃", !loaded.Contains("20250101|newyear|小鱼"), null);
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            }
+
+            DouyinConfig cfg = new DouyinConfig();
+            cfg.ReadLines(new string[] { "holiday_greeting=0" });
+            True("配置能关闭节日祝福", !cfg.HolidayGreeting, null);
+            cfg.ReadLines(new string[] { "holiday_greeting=1" });
+            True("配置能打开节日祝福", cfg.HolidayGreeting, null);
+            True("默认开启节日祝福", new DouyinConfig().HolidayGreeting, null);
         }
 
         // ---------------------------------------------------------------- 微信版农场

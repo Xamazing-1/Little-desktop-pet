@@ -16,6 +16,8 @@ namespace XiaoxiaoZhuochong
         public bool VideoLearn = true;
         // 空闲时自己刷推荐页、看视频并学习；不影响聊天和手动操作。
         public bool AutoBrowse = true;
+        // 到了节日（公历、农历、清明、母亲节/父亲节）主动给白名单发一句祝福，每个节日每人只发一次。
+        public bool HolidayGreeting = true;
         // 分享前抽到 1 时优先找这些关键词相关的视频；为空不启用偏好。
         public readonly List<string> PreferenceKeywords = new List<string>();
         // 上次启动发的问候，用来避免每次开机同一句。
@@ -120,6 +122,10 @@ namespace XiaoxiaoZhuochong
                 {
                     AutoBrowse = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase));
                 }
+                else if (key == "holiday_greeting")
+                {
+                    HolidayGreeting = !(val == "0" || val.Equals("false", StringComparison.OrdinalIgnoreCase));
+                }
                 else if (key == "last_greeting")
                 {
                     LastGreeting = val;
@@ -154,6 +160,7 @@ namespace XiaoxiaoZhuochong
             lines.Add("auto_reply=" + (AutoReply ? "1" : "0"));
             lines.Add("video_learn=" + (VideoLearn ? "1" : "0"));
             lines.Add("auto_browse=" + (AutoBrowse ? "1" : "0"));
+            lines.Add("holiday_greeting=" + (HolidayGreeting ? "1" : "0"));
             if (!string.IsNullOrEmpty(LastGreeting)) lines.Add("last_greeting=" + LastGreeting);
             for (int i = 0; i < PreferenceKeywords.Count; i++) lines.Add("prefer=" + PreferenceKeywords[i]);
             for (int i = 0; i < Allowed.Count; i++) lines.Add("allow=" + Allowed[i]);

@@ -94,6 +94,7 @@ namespace XiaoxiaoZhuochong
         {
             if (autoDouyinBusy) return;
             if (farmBusy) return;   // 微信版农场在点微信/小程序，别跟她抢鼠标
+            if (holidayGreetingBusy) return;   // 正在发节日祝福，等发完再刷
             if (autoDouyinTask != null && !autoDouyinTask.IsCompleted) return;
             if (!DouyinCfg.AutoBrowse) return;
             DateTime now = DateTime.Now;

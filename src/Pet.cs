@@ -731,6 +731,7 @@ private double hungerBase = 22.0;
             if (degraded) return;       // 降级后定时器已停，这里只是双保险
             MaybeRunMaintenance();       // 即使收进托盘也按 6 小时做一次记忆归档/临时文件清理
             UpdateSocialPing();          // 即使收进托盘也要能冒泡；到点会走托盘气泡
+            MaybeRunHolidayGreeting();   // 到了节日，白天给白名单发一句祝福（每个节日每人一次）
 
             long t0 = clock.ElapsedTicks;
 

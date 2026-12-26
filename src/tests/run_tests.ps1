@@ -41,6 +41,7 @@ $files = @(
     (Join-Path $src "SelfUpdateGeneratedRuntime.cs"),
     (Join-Path $src "StickerLogic.cs"),
     (Join-Path $src "SocialPingLogic.cs"),
+    (Join-Path $src "HolidayLogic.cs"),
     (Join-Path $src "FarmLogic.cs"),
     (Join-Path $src "VideoLogic.cs"),
     (Join-Path $PSScriptRoot "Tests.cs")

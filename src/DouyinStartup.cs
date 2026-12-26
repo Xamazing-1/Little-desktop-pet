@@ -38,28 +38,36 @@ namespace XiaoxiaoZhuochong
                     // 先把未读标记抓下来。下面发问候会逐个打开会话，抖音会把对应会话标成已读；
                     // 不先抓，监听器启动后就看不到这些未读了。
                     if (DouyinCfg.AutoReply || DouyinCfg.VideoLearn) await DouyinCaptureStartupUnreadAsync();
-                    string greeting = DouyinPreferenceLogic.PickGreeting(DouyinCfg.LastGreeting, rnd);
-                    bool greetingSent = false;
-                    for (int i = 0; i < DouyinCfg.Allowed.Count; i++)
+                    bool holidayHandled = await TrySendStartupHolidayGreetingAsync();
+                    if (holidayHandled)
                     {
-                        string name = DouyinCfg.Allowed[i];
-                        if (douyinStartupVideoPreviews.Contains(name))
-                        {
-                            // 最新一条如果是视频卡片，别用问候把它顶成文字预览，
-                            // 否则启动后的轮询会认不出这条视频。
-                            Log("douyin startup greeting skipped, latest is video: " + name);
-                            continue;
-                        }
-                        bool ok = await DouyinSendAsync(name, greeting, false, false);
-                        if (ok) greetingSent = true;
-                        Log("douyin startup greeting " + name + " ok=" + ok + " text=" + greeting);
-                        await Task.Delay(800);
+                        Log("douyin startup greeting replaced by holiday greeting");
                     }
-                    if (greetingSent)
+                    else
                     {
-                        DouyinConfig c = DouyinCfg;
-                        c.LastGreeting = greeting;
-                        c.Save();
+                        string greeting = DouyinPreferenceLogic.PickGreeting(DouyinCfg.LastGreeting, rnd);
+                        bool greetingSent = false;
+                        for (int i = 0; i < DouyinCfg.Allowed.Count; i++)
+                        {
+                            string name = DouyinCfg.Allowed[i];
+                            if (douyinStartupVideoPreviews.Contains(name))
+                            {
+                                // 最新一条如果是视频卡片，别用问候把它顶成文字预览，
+                                // 否则启动后的轮询会认不出这条视频。
+                                Log("douyin startup greeting skipped, latest is video: " + name);
+                                continue;
+                            }
+                            bool ok = await DouyinSendAsync(name, greeting, false, false);
+                            if (ok) greetingSent = true;
+                            Log("douyin startup greeting " + name + " ok=" + ok + " text=" + greeting);
+                            await Task.Delay(800);
+                        }
+                        if (greetingSent)
+                        {
+                            DouyinConfig c = DouyinCfg;
+                            c.LastGreeting = greeting;
+                            c.Save();
+                        }
                     }
                 }
                 else

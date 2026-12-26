@@ -626,6 +626,20 @@ namespace XiaoxiaoZhuochong
                 }
             };
             douyin.DropDownItems.Add(douyinBrowse);
+            WF.ToolStripMenuItem douyinHoliday = new WF.ToolStripMenuItem("节日主动发祝福");
+            douyinHoliday.CheckOnClick = true;
+            douyinHoliday.Checked = DouyinConfig.Load().HolidayGreeting;
+            douyinHoliday.Click += delegate
+            {
+                DouyinConfig c = DouyinConfig.Load();
+                c.HolidayGreeting = douyinHoliday.Checked;
+                c.Save();
+                douyinCfg = c;
+                Say(c.HolidayGreeting
+                    ? "好，到了节日我会主动给白名单里的朋友发句祝福。"
+                    : "好，节日祝福先不主动发了。", 5.0);
+            };
+            douyin.DropDownItems.Add(douyinHoliday);
             douyin.DropDownItems.Add(Mi("设置刷抖音偏好…", delegate { DouyinEditPreferences(); }));
             douyin.DropDownItems.Add(Mi("查看抖音聊天记忆…", delegate { OpenDouyinChatMemory(); }));
             m.Items.Add(douyin);
